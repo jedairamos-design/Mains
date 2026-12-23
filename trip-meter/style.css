@@ -1,0 +1,90 @@
+@font-face { font-family: Overpass; src: url(fonts/overpass.woff2) format('woff2'); font-weight: 100 900; }
+/* Road-sign yellow with a mechanical odometer. At night the sign goes dark. */
+:root {
+  color-scheme: light dark;
+  --field: light-dark(#ffd21f, #17191c);
+  --on-field: light-dark(#151515, #f1f1ee);
+  --page: light-dark(#fff, #0e1012);
+  --ink: light-dark(#151515, #f1f1ee);
+  --soft: light-dark(#55585c, #a9adb1);
+  --rule: light-dark(#d9dbdd, #30343a);
+  --action: light-dark(#151515, #ffd21f);
+  --on-action: light-dark(#fff, #151515);
+  --route: #d4202a;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 17px/1.45 Overpass, system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+button, input { font: inherit; color: inherit; }
+button { min-height: 44px; padding: 8px 16px; border: 2px solid currentColor; border-radius: 6px; background: none; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+:focus-visible { outline: 3px solid #1673d1; outline-offset: 2px; }
+h1, h2, p, dl, dd, ol { margin: 0; padding: 0; }
+ol { list-style: none; }
+h1 { font-size: 30px; line-height: 1.1; font-weight: 800; }
+h2 { font-size: 24px; line-height: 1.15; font-weight: 800; }
+
+.meter, main { padding-inline: max(20px, calc((100vw - 640px) / 2)); }
+.meter { background: var(--field); color: var(--on-field); padding-top: calc(16px + env(safe-area-inset-top)); padding-bottom: 20px; }
+.top { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+.top h1 { flex: 1; }
+.quiet { font-size: 16px; padding-inline: 12px; }
+
+#odo { display: flex; align-items: center; gap: 4px; padding: 8px; background: #050505; border-radius: 10px; }
+.drum { flex: 1; height: 1.24em; overflow: hidden; font-size: clamp(56px, 21vw, 132px); line-height: 1.24; font-weight: 700; text-align: center; color: #fff; background: #1f2123; border-radius: 4px; }
+#odo.long .drum { font-size: clamp(46px, 17vw, 112px); }
+.drum:last-child { background: #f4f4f0; color: #c4141f; }
+.drum i { display: block; font-style: normal; transition: transform .7s cubic-bezier(.3, 0, .2, 1); }
+.drum span { display: block; height: 1.24em; padding-top: .06em; }
+#status { margin-top: 10px; font-weight: 600; }
+
+.split { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 12px; margin-top: 16px; }
+.split dt { font-size: 16px; }
+.split dd { font-size: 23px; line-height: 1.2; font-weight: 800; font-variant-numeric: tabular-nums; }
+.now { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; margin-top: 12px; }
+.now b { font-size: 23px; font-weight: 800; font-variant-numeric: tabular-nums; margin-inline: 4px 8px; }
+
+main { padding-bottom: calc(130px + env(safe-area-inset-bottom)); }
+#map { height: min(52vh, 380px); margin-inline: calc(-1 * max(20px, (100vw - 640px) / 2)); background: var(--rule); z-index: 0; }
+.leaflet-container { font: 14px Overpass, sans-serif; }
+@media (prefers-color-scheme: dark) { .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); } }
+#empty { padding-block: 28px; font-size: 20px; }
+.note, .about p { color: var(--soft); }
+#timeline { margin-top: 12px; }
+#timeline li { display: grid; grid-template-columns: 84px 1fr auto; align-items: center; gap: 4px 12px; padding-block: 8px; border-bottom: 1px solid var(--rule); min-height: 60px; }
+#timeline time { color: var(--soft); font-size: 16px; }
+#timeline b { display: block; font-weight: 800; }
+#timeline .off { color: var(--soft); }
+#timeline button { font-size: 16px; padding-inline: 10px; border-color: var(--rule); }
+.note { margin-top: 12px; }
+#dayActions, .about p:last-of-type { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.about button, #dayActions button { color: var(--ink); }
+section { margin-top: 48px; }
+section p { margin-top: 8px; }
+#days { margin-top: 12px; }
+#days button { display: grid; grid-template-columns: 112px 1fr 76px; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 4px 0; border: 0; border-radius: 0; text-align: start; font-weight: 500; }
+#days [aria-current] { font-weight: 800; }
+#days .track { height: 20px; display: flex; }
+#days .track i { background: var(--ink); }
+#days .track i + i { background: var(--route); }
+#days b { text-align: end; font-variant-numeric: tabular-nums; }
+
+.bar { position: fixed; inset: auto 0 0; z-index: 5; display: flex; gap: 8px; padding: 12px max(20px, calc((100vw - 640px) / 2)) calc(12px + env(safe-area-inset-bottom)); background: var(--page); border-top: 1px solid var(--rule); }
+#go { flex: 1; min-height: 64px; font-size: 24px; font-weight: 800; background: var(--action); color: var(--on-action); border-color: var(--action); }
+#go.on { background: none; color: var(--ink); border-color: currentColor; }
+
+#dark { position: fixed; inset: 0; z-index: 9; width: 100%; border: 0; border-radius: 0; background: #000; color: #8a8a8a; display: grid; place-content: center; gap: 8px; font-weight: 500; }
+#dark b { font-size: 64px; line-height: 1; font-weight: 700; }
+#toast { position: fixed; z-index: 8; left: 20px; right: 20px; bottom: calc(104px + env(safe-area-inset-bottom)); max-width: 600px; margin-inline: auto; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; min-height: 56px; border-radius: 8px; background: var(--ink); color: var(--page); }
+#toast span { flex: 1; }
+#toast button { border: 0; text-decoration: underline; }
+dialog { width: min(420px, calc(100vw - 40px)); padding: 20px; border: 0; border-radius: 10px; background: var(--page); color: var(--ink); }
+dialog::backdrop { background: #000a; }
+dialog label { font-size: 20px; font-weight: 800; }
+dialog input { width: 100%; min-height: 48px; margin-block: 12px 16px; padding: 8px 12px; border: 2px solid var(--soft); border-radius: 6px; background: none; }
+dialog p { display: flex; justify-content: flex-end; gap: 8px; }
+dialog .main { background: var(--action); color: var(--on-action); border-color: var(--action); }
+@media (prefers-reduced-motion: reduce) { .drum i { transition: none; } }
+/* Decimal point between the last two drums */
+#odo { position: relative; }
+#odo::after { content: ''; order: 1; width: 10px; height: 10px; border-radius: 50%; background: #fff; align-self: flex-end; margin: 0 0 10px; }
+.drum:last-child { order: 2; }

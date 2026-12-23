@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trip meter</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Records how far you drive and walk each day, and where you went. Everything stays on your phone.">
+<meta name="theme-color" content="#ffd21f" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17191c" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Trip meter">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/192.png">
+<link rel="apple-touch-icon" href="icons/180.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="meter">
+  <div class="top">
+    <h1 id="title">Today</h1>
+    <button id="back" class="quiet" hidden>Back to today</button>
+    <button id="unit" class="quiet">km</button>
+  </div>
+  <div id="odo" role="img"></div>
+  <p id="status" role="status">Not recording</p>
+  <dl class="split">
+    <div><dt>Driving</dt><dd id="drive"></dd></div>
+    <div><dt>On foot</dt><dd id="walk"></dd></div>
+    <div><dt>Time driving</dt><dd id="time"></dd></div>
+  </dl>
+  <div class="now" id="now">
+    <p>Speed <b id="speed"></b></p>
+    <p>Trip <b id="trip"></b> <button id="reset" class="quiet">Reset</button></p>
+  </div>
+</header>
+
+<main>
+  <div id="map" hidden></div>
+  <p id="empty">Press Start when you set off. Your route and stops will show here.</p>
+  <ol id="timeline"></ol>
+  <p id="estimate" class="note" hidden></p>
+  <p id="dayActions" hidden><button id="gpx">Export route</button> <button id="del">Delete this day</button></p>
+
+  <section id="history" hidden>
+    <h2>Your days</h2>
+    <p id="week"></p>
+    <ol id="days"></ol>
+  </section>
+
+  <section class="about">
+    <h2>Good to know</h2>
+    <p>Keep this app open while you travel. Phones stop sending GPS to web apps when the screen locks or you switch to another app. If that happens, the missing part is filled in with a straight line and marked as an estimate.</p>
+    <p>Your trips are saved only on this phone. The map pictures come from OpenStreetMap, so it can see which area you are viewing.</p>
+    <p><button id="backup">Save a backup</button> <button id="restore">Restore a backup</button></p>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+  </section>
+</main>
+
+<div class="bar">
+  <button id="go">Start</button>
+  <button id="dim" hidden>Dim screen</button>
+</div>
+
+<button id="dark" hidden aria-label="Screen dimmed, still recording. Tap to wake."><b id="darkDist"></b><span>Still recording. Tap to wake.</span></button>
+<div id="toast" role="status" hidden><span></span><button></button></div>
+
+<dialog id="ask">
+  <form method="dialog">
+    <label for="answer" id="question"></label>
+    <input id="answer" maxlength="40" autocomplete="off">
+    <p><button value="no" formnovalidate>Cancel</button> <button value="yes" class="main" id="yes">Save</button></p>
+  </form>
+</dialog>
+
+<script src="vendor/leaflet.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
