@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Pixel tide widget</title>
-<meta name="claude:search" content="Interactive preview of a phone home screen widget: a dot-matrix liquid made of square pixels that stays level as the phone tilts. Drag the phone or use the device's own gyro, then wake the screen with a notification to see a dim glow. Black and white, dot-matrix clock, minimal launcher look. A fluid simulation toy and widget mock-up.">
+<meta name="claude:search" content="Interactive preview of a phone home screen widget: a dot-matrix liquid made of square pixels that stays level as the phone tilts. Drag the phone or use the device's own gyro, then wake the screen with an app's notification to see a dim glow in that app's color. Black and white with a tinted glow, dot-matrix clock, minimal launcher look. A fluid simulation toy and widget mock-up.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link href="https://fonts.googleapis.com/css2?family=Doto:wght@700;800&family=Hanken+Grotesk:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -20,6 +20,7 @@ p{margin:0;max-width:44ch;color:#bdbdbd}
 .set{margin-top:32px;display:grid;gap:12px;max-width:400px}
 button{font:inherit;font-weight:600;line-height:1.2;min-height:48px;padding:12px 16px;border-radius:4px;border:1px solid #5a5a5a;background:none;color:#ededed;cursor:pointer;text-align:left}
 button:hover{border-color:#ededed}
+fieldset{border:0;margin:8px 0;padding:0}legend{padding:0 0 8px}#apps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#apps i{display:inline-block;width:12px;height:12px;margin-right:10px}
 #gyro{background:#ededed;color:#000;border-color:#ededed}
 :focus-visible{outline:2px solid #fff;outline-offset:3px}
 label{display:grid;grid-template-columns:7em minmax(0,1fr) 3em;align-items:center;gap:12px;min-height:44px}
@@ -35,9 +36,10 @@ input::-moz-range-thumb{width:20px;height:20px;background:#fff;border:0;border-r
 <section>
 <h1>Pixel tide</h1>
 <p>Liquid built from the same square dots as your clock. Turn the phone and it finds level again.</p>
+<p style="margin-top:12px">The clock, weather and icons stand in for your own home screen. Pixel tide draws only the liquid.</p>
 <div class="set">
 <button id="gyro">Use this phone’s gyro</button>
-<button id="note">Wake with a notification</button>
+<fieldset><legend>Wake with a notification from</legend><div id="apps"></div></fieldset>
 <button id="wake">Wake with nothing new</button>
 <button id="full">Full screen</button>
 </div>
@@ -54,7 +56,7 @@ const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const clamp=(v,a,b)=>v<a?a:v>b?b:v,ss=(a,b,v)=>(v=clamp((v-a)/(b-a),0,1),v*v*(3-2*v));
 
 /* ---------- liquid: FLIP particles on the display's own dot grid ---------- */
-const W=29,H=25,nx=W+2,ny=H+2,N=nx*ny,R=.3,G=170,FILL=.43;
+const W=29,H=25,nx=W+2,ny=H+2,N=nx*ny,R=.3,G=300,FILL=.43;
 const F=()=>new Float32Array(N);
 let u=F(),v=F(),pu=F(),pv=F(),du=F(),dv=F();const s=F(),rho=F(),type=new Uint8Array(N);
 for(let i=0;i<nx;i++)for(let j=0;j<ny;j++)s[i*ny+j]=i&&j&&i<nx-1&&j<ny-1?1:0;
@@ -100,9 +102,9 @@ function density(){
   if(!rest){let t=0,c=0;for(let k=0;k<N;k++)if(type[k]===1){t+=rho[k];c++}rest=t/c}
 }
 function step(dt,gx,gy,spin){
-  const cx=nx/2,cy=ny/2,damp=Math.exp(-dt*(.7+1.6*(1-Math.min(1,Math.hypot(gx,gy)/G))));
+  const cx=nx/2,cy=ny/2,damp=Math.exp(-dt*(.5+1.6*(1-Math.min(1,Math.hypot(gx,gy)/G))));
   for(let p=0;p<n;p++){
-    U[p]=clamp((U[p]+gx*dt+spin*(py[p]-cy))*damp,-100,100);V[p]=clamp((V[p]+gy*dt-spin*(px[p]-cx))*damp,-100,100);
+    U[p]=clamp((U[p]+gx*dt+spin*(py[p]-cy))*damp,-150,150);V[p]=clamp((V[p]+gy*dt-spin*(px[p]-cx))*damp,-150,150);
     px[p]+=U[p]*dt;py[p]+=V[p]*dt}
   walls();spread();
   for(let k=0;k<N;k++)type[k]=s[k]?0:2;
@@ -111,13 +113,13 @@ function step(dt,gx,gy,spin){
   for(let i=0;i<nx;i++)for(let j=0;j<ny;j++){const k=i*ny+j;
     if(!s[k]||(i&&!s[k-ny]))u[k]=0;if(!s[k]||(j&&!s[k-1]))v[k]=0}
   pu.set(u);pv.set(v);density();
-  for(let it=0;it<36;it++)for(let i=1;i<nx-1;i++)for(let j=1;j<ny-1;j++){const k=i*ny+j;if(type[k]!==1)continue;
+  for(let it=0;it<30;it++)for(let i=1;i<nx-1;i++)for(let j=1;j<ny-1;j++){const k=i*ny+j;if(type[k]!==1)continue;
     const l=s[k-ny],r=s[k+ny],t=s[k-1],b=s[k+1],S=l+r+t+b;if(!S)continue;
     let div=u[k+ny]-u[k]+v[k+1]-v[k];const c=rho[k]-rest;if(c>0)div-=c;
     const q=-div/S*1.9;u[k]-=l*q;u[k+ny]+=r*q;v[k]-=t*q;v[k+1]+=b*q}
   transfer(0,0,.5,u,0,pu,U);transfer(0,.5,0,v,0,pv,V);
 }
-function swell(){for(let p=0;p<n;p++){const d=px[p]-nx/2;V[p]-=gyV*46*Math.exp(-d*d/22);U[p]-=gxV*46*Math.exp(-((py[p]-ny/2)**2)/22)}}
+function swell(){for(let p=0;p<n;p++){const d=px[p]-nx/2;V[p]-=gyV*60*Math.exp(-d*d/22);U[p]-=gxV*46*Math.exp(-((py[p]-ny/2)**2)/22)}}
 
 /* ---------- how the phone is held ---------- */
 let ang=0,lean=0,live=false,sensor=null,gxV=0,gyV=1,lastW=0,shown=0,demo=calm?0:performance.now();
@@ -154,7 +156,9 @@ $('full').onclick=async()=>{try{await phone.requestFullscreen();await screen.ori
 /* ---------- screen off, wake, notification ---------- */
 let on=true,note=false,pend=false,sleepUntil=0,woke=-1e4,glow=0;
 function cycle(k){stage.scrollIntoView({block:'nearest',behavior:calm?'auto':'smooth'});on=false;pend=k;note=false;glow=0;sleepUntil=performance.now()+1100;say('Screen off…')}
-$('note').onclick=()=>cycle(true);$('wake').onclick=()=>cycle(false);
+const APPS=[['WhatsApp',[37,211,102]],['Gmail',[234,67,53]],['Instagram',[225,48,108]],['Telegram',[38,165,228]]];let app='',tint=[255,255,255];
+$('apps').innerHTML=APPS.map(([n,c],i)=>`<button id="app${i}"><i style="background:rgb(${c})"></i>${n}</button>`).join('');
+APPS.forEach(([n,c],i)=>$('app'+i).onclick=()=>{cycle(true);app=n;tint=c});$('wake').onclick=()=>cycle(false);
 
 /* ---------- drawing, in the screenshot's 909 × 2000 space ---------- */
 const P=22.7,X0=454.5-14*P,Y0=868,L=F(),lit=F();
@@ -162,6 +166,8 @@ const DIG=['00100 01010 10001 10001 10001 01010 00100','00100 01100 10100 00100 
 let k=1;
 const sq=(x,y,z,c)=>{const w=Math.max(1,Math.round(z*k));g.fillStyle=c;g.fillRect(Math.round(x*k-w/2),Math.round(y*k-w/2),w,w)};
 const grey=(b)=>{b=clamp(b,0,255)|0;return`rgb(${b},${b},${b})`};
+/* same brightness, pulled toward the app's colour by m */
+const hue=(b,m)=>{m=clamp(m*1.3,0,1);const q=255/Math.max(...tint);return`rgb(${tint.map(c=>clamp(b*(1-m+m*c*q/255*1.15),0,255)|0)})`};
 function size(){const r=cv.clientWidth*Math.min(devicePixelRatio||1,3);cv.width=Math.round(r);cv.height=Math.round(r*2000/909);k=cv.width/909}
 const ro=new ResizeObserver(size);ro.observe(cv);size();
 /* halo: a tiny blurred copy of the liquid, enlarged */
@@ -174,7 +180,7 @@ function halo(a){
     for(const[st,len,o,m]of[[1,hw,hw,hh],[hw,hh,1,hw]]){
       for(let q=0;q<m;q++)for(let i=0;i<len;i++){let t=0;for(let d=-2;d<=2;d++){const z=i+d;if(z>=0&&z<len)t+=ha[q*o+z*st]}hb[q*o+i*st]=t/5}
       [ha,hb]=[hb,ha]}}
-  for(let q=0;q<hw*hh;q++)hi.data[q*4+3]=ha[q]*255*a;
+  for(let q=0;q<hw*hh;q++){hi.data[q*4]=tint[0];hi.data[q*4+1]=tint[1];hi.data[q*4+2]=tint[2];hi.data[q*4+3]=ha[q]*255*a}
   hg.putImageData(hi,0,0);g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
   g.drawImage(hc,(X0-(M+.5)*P)*k,(Y0-(M+.5)*P)*k,hw*P*k,hh*P*k);
 }
@@ -192,18 +198,18 @@ function clock(){
 }
 function liquid(a){
   for(let i=1;i<=W;i++)for(let j=1;j<=H;j++){const c=i*ny+j;lit[c]+=(ss(.3,.72,rho[c]/rest)-lit[c])*.4;L[c]=lit[c]}
-  if(glow>.004)halo(glow*.26*a);
+  if(glow>.004)halo(glow*.27*a);
   for(let i=1;i<=W;i++)for(let j=1;j<=H;j++){
     const c=i*ny+j,x=X0+(i-1)*P,y=Y0+(j-1)*P,l=L[c];
     if(l<.12){sq(x,y,2,grey(38*a));continue}
     let t=0;for(let p=-2;p<=2;p++)for(let q=-2;q<=2;q++){const I=i+p,J=j+q;t+=I<1||J<1||I>W||J>H?1:L[I*ny+J]}
     const deep=ss(.6,1,t/25),sp=Math.min(1,Math.hypot(u[c],v[c])/55);
     /* surface = hour dots (small, white); body = minute dots (larger, grey) */
-    sq(x,y,(8+4.5*deep)*(.45+.55*l),grey((236-(158-52*glow)*deep+90*sp*deep)*(.3+.7*l)*a));
+    sq(x,y,(8+4.5*deep)*(.45+.55*l),hue((236-(158-25*glow)*deep+90*sp*deep)*(.3+.7*l)*a,glow*(.45+.55*deep)));
   }
 }
 
-let prev=performance.now();
+const KICK=1.3;let sx=0,sy=1,prev=performance.now();
 function frame(now){
   requestAnimationFrame(frame);
   const dt=Math.min(.033,(now-prev)/1000);prev=now;if(dt<=0)return;
@@ -216,10 +222,12 @@ function frame(now){
     phone.style.transform=`rotate(${shown.toFixed(2)}deg) scale(${fit.toFixed(3)})`}
   const gl=Math.hypot(gx,gy)||1;gxV=gx/gl;gyV=gy/gl;
   /* idle lapping: a breath of sideways pull near the liquid's own sloshing rate */
-  const lap=calm?0:.008*Math.sin(now/1000*3.5)*Math.min(1,gl);
-  const ax=(gx+gyV*lap)*G,ay=(gy-gxV*lap)*G,spin=clamp(w-lastW,-6,6)*.8/2;lastW=w;
-  step(dt/2,ax,ay,spin);step(dt/2,ax,ay,spin);
-  if(!on&&now>sleepUntil){on=true;woke=now;note=pend;if(note)swell();say(note?'Something is waiting, so the liquid glows. Tap the phone screen to clear it.':'Nothing new, so there is no glow.')}
+  const lap=calm?0:.01*Math.sin(now/1000*4.6)*Math.min(1,gl);
+  /* kick: exaggerate quick changes in tilt or a shake, then fade so it still ends level */
+  const e=1-Math.exp(-dt/.22);sx+=(gx-sx)*e;sy+=(gy-sy)*e;
+  const ax=(gx+gyV*lap+KICK*(gx-sx))*G,ay=(gy-gxV*lap+KICK*(gy-sy))*G,spin=clamp(w-lastW,-9,9)*1.4/3;lastW=w;
+  for(let i=0;i<3;i++)step(dt/3,ax,ay,spin);
+  if(!on&&now>sleepUntil){on=true;woke=now;note=pend;if(note)swell();say(note?app+' is waiting, so the liquid glows in its colour. Tap the phone screen to clear it.':'Nothing new, so there is no glow.')}
   const since=(now-woke)/1000;
   const want=note&&on?ss(.25,1.6,since)*(calm?.8:.66+.34*Math.cos((since-1.6)*1.35)):0;
   glow+=(want-glow)*(1-Math.exp(-dt*5));
