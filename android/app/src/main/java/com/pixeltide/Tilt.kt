@@ -5,10 +5,11 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
 import android.view.Surface
 
 /** Gravity, shakes and turning, in screen axes (x right, y down). */
-class Tilt(context: Context, private val rotation: () -> Int) : SensorEventListener {
+class Tilt(context: Context, private val handler: Handler? = null, private val rotation: () -> Int) : SensorEventListener {
     private val sensors = context.getSystemService(SensorManager::class.java)
     var gx = 0f; private set
     var gy = 1f; private set
@@ -16,7 +17,7 @@ class Tilt(context: Context, private val rotation: () -> Int) : SensorEventListe
 
     fun start() {
         for (type in intArrayOf(Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GYROSCOPE))
-            sensors.getDefaultSensor(type)?.let { sensors.registerListener(this, it, 10_000) }
+            sensors.getDefaultSensor(type)?.let { sensors.registerListener(this, it, 10_000, handler) }
     }
 
     fun stop() { sensors.unregisterListener(this); turn = 0f }

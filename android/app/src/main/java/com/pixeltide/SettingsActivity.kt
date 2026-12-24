@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -23,9 +25,12 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 
-/** The liquid full screen, exactly where it will sit, with the few controls above it. */
+/** The liquid full screen, as the wallpaper will look, with the few controls above it. */
 class SettingsActivity : Activity() {
-    private lateinit var tide: TideView
+    private lateinit var player: Player
+    private var look = Look()
+    @Volatile private var testUntil = 0L
+    @Volatile private var testColour = 0
     private lateinit var allow: Button
     private var shown = 0
 
@@ -40,33 +45,31 @@ class SettingsActivity : Activity() {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
 
-        tide = TideView(this)
+        look = Look.load(this)
+        player = Player(this, { @Suppress("DEPRECATION") windowManager.defaultDisplay.rotation }) { if (System.currentTimeMillis() < testUntil) testColour else null }
+        player.look(look)
+        val tide = SurfaceView(this)
+        tide.holder.addCallback(object : SurfaceHolder.Callback2 {
+            override fun surfaceCreated(h: SurfaceHolder) = Unit
+            override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) = player.surface(h.surface, width, height)
+            override fun surfaceRedrawNeeded(h: SurfaceHolder) = player.redraw()
+            override fun surfaceDestroyed(h: SurfaceHolder) = player.surfaceGone()
+        })
+
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        panel.addView(text(R.string.hint))
         panel.addView(button(R.string.set, true) { choose() })
         allow = button(R.string.allow, false) { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         panel.addView(allow)
-        val size = SeekBar(this).apply {
-            max = 100; contentDescription = getString(R.string.size); minimumHeight = dp(48)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, value: Int, byPerson: Boolean) {
-                    if (byPerson) tide.place = tide.place.copy(size = Place.SMALLEST + value / 100f * (Place.LARGEST - Place.SMALLEST))
-                }
-                override fun onStartTrackingTouch(bar: SeekBar) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar) = tide.place.save(this@SettingsActivity)
-            })
-        }
-        fun showSize() { size.progress = ((tide.place.size - Place.SMALLEST) / (Place.LARGEST - Place.SMALLEST) * 100).toInt() }
-        showSize()
-        panel.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(text(R.string.size)); addView(size, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        })
+        val dots = slider(panel, R.string.dots, Look.DOTS, { "$it" }) { look = look.copy(dots = it) }
+        val level = slider(panel, R.string.level, Look.LEVEL, { getString(R.string.percent, it) }) { look = look.copy(level = it) }
+        fun show() { dots.progress = look.dots - Look.DOTS.first; level.progress = look.level - Look.LEVEL.first }
+        show()
         panel.addView(LinearLayout(this).apply {
             val half = { LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f) }
-            addView(button(R.string.test, false) { tide.test(SAMPLES[shown++ % SAMPLES.size]) }, half())
-            addView(button(R.string.reset, false) { tide.place = Place(); tide.place.save(this@SettingsActivity); showSize() },
-                half().apply { marginStart = dp(8) })
+            addView(button(R.string.test, false) {
+                testColour = SAMPLES[shown++ % SAMPLES.size]; testUntil = System.currentTimeMillis() + 8000; player.wakeNow()
+            }, half())
+            addView(button(R.string.reset, false) { look = Look(); show(); apply(); look.save(this@SettingsActivity) }, half().apply { marginStart = dp(8) })
         })
 
         val root = FrameLayout(this)
@@ -76,20 +79,45 @@ class SettingsActivity : Activity() {
             @Suppress("DEPRECATION") panel.setPadding(dp(20), insets.systemWindowInsetTop + dp(12), dp(20), 0)
             insets
         }
-        // Out of the way while placing the liquid.
-        tide.dragging = { panel.animate().alpha(if (it) .15f else 1f).setDuration(150).start() }
         setContentView(root)
     }
 
     override fun onResume() {
         super.onResume()
-        tide.start()
+        player.visible(true)
         val on = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty().split(':')
             .any { ComponentName.unflattenFromString(it)?.packageName == packageName }
         allow.setText(if (on) R.string.allowed else R.string.allow)
     }
 
-    override fun onPause() { tide.stop(); super.onPause() }
+    override fun onPause() { player.visible(false); super.onPause() }
+    override fun onDestroy() { player.close(); super.onDestroy() }
+
+    private fun apply() = player.look(look)
+
+    /** A labelled slider that shows its number, applies at once and saves when let go. */
+    private fun slider(panel: LinearLayout, name: Int, range: IntRange, say: (Int) -> String, set: (Int) -> Unit): SeekBar {
+        val value = text(name).apply { gravity = Gravity.END; setPadding(0, 0, 0, 0) }
+        val bar = SeekBar(this).apply {
+            max = range.last - range.first; contentDescription = getString(name); minimumHeight = dp(48)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, at: Int, byPerson: Boolean) {
+                    value.text = say(range.first + at)
+                    if (byPerson) { set(range.first + at); apply() }
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar) = look.save(this@SettingsActivity)
+            })
+        }
+        value.text = say(range.first)
+        panel.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text(name), LinearLayout.LayoutParams(dp(104), WRAP_CONTENT))
+            addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(value, LinearLayout.LayoutParams(dp(48), WRAP_CONTENT))
+        })
+        return bar
+    }
 
     private fun choose() {
         val direct = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
@@ -102,7 +130,7 @@ class SettingsActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun text(id: Int) = TextView(this).apply {
-        setText(id); textSize = 16f; setTextColor(0xFFBDBDBD.toInt()); setPadding(0, dp(8), dp(12), dp(8))
+        setText(id); textSize = 16f; setTextColor(0xFFDDDDDD.toInt()); setPadding(0, dp(8), dp(12), dp(8))
     }
 
     private fun button(id: Int, strong: Boolean, act: () -> Unit) = Button(this).apply {

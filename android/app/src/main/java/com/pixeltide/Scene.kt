@@ -1,11 +1,8 @@
 package com.pixeltide
 
 import android.animation.ValueAnimator
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.RectF
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
@@ -15,70 +12,118 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Everything on the wallpaper: moves the liquid and draws it. Main thread only. */
+/**
+ * Moves the liquid and works out every visible dot. Knows nothing about OpenGL:
+ * [dots] holds one RGBA value per dot, A being the size of its square in pixels.
+ * Used from one thread at a time.
+ */
 class Scene {
-    val liquid = Liquid()
-    var place = Place()
-    private var width = 0; private var height = 0
+    var width = 0; private set
+    var height = 0; private set
+    private var look = Look()
 
-    private val lit = FloatArray(Liquid.W * Liquid.H)
-    private var slowX = 0f; private var slowY = 1f; private var lastTurn = 0f
-    private var clock = 0f
-    private var awake = 10f
-    private var waiting = false; private var since = 0f; private var glow = 0f
-    private val tint = floatArrayOf(255f, 255f, 255f)
+    lateinit var liquid: Liquid; private set
+    var cell = 1; private set
+    var cols = 0; private set
+    var rows = 0; private set
+    var dots = ByteArray(0); private set
+    /** Blurred light around the surface, one byte per liquid cell. */
+    var haze = ByteArray(0); private set
+    private var lit = FloatArray(0)
+    private var near = FloatArray(0); private var spare = FloatArray(0)
+
+    val tint = floatArrayOf(255f, 255f, 255f)
     private var target = Color.WHITE
+    var glow = 0f; private set
+    private var waiting = false; private var since = 0f
 
-    /** Nothing much is moving, so frames can come less often. */
-    val calm get() = liquid.speed < 3f && awake > 2f && !waiting && glow < .01f
+    private var slowX = 0f; private var slowY = 1f; private var lastTurn = 0f
+    private var clock = 0f; private var awake = 10f
 
-    fun resize(w: Int, h: Int) { width = w; height = h }
+    /* Rest: a phone lying still for a while stops costing anything. */
+    private var restX = 0f; private var restY = 0f; private var stillFor = 0f
+    val resting get() = stillFor > REST_AFTER && !waiting && glow < .01f
+    /** Only lapping, so frames can come less often. */
+    val calm get() = stillFor > 3f && !waiting && glow < .01f
+
+    private var rate = 180f; private var cost = 0f; private var sinceTuned = 0f
+
+    val fade get() = smooth(0f, .5f, awake)
+
+    fun resize(w: Int, h: Int) {
+        if (w <= 0 || h <= 0 || (w == width && h == height)) return
+        width = w; height = h; layout(); pour()
+    }
+
+    fun setLook(l: Look) {
+        val old = look; look = l; stillFor = 0f
+        if (width == 0 || l == old) return
+        if (l.dots != old.dots) layout()
+        if (l.level != old.level) pour()
+    }
+
+    private fun layout() {
+        cell = max(3, (min(width, height) / look.dots.toFloat()).roundToInt())
+        cols = (width + cell - 1) / cell; rows = (height + cell - 1) / cell
+        lit = FloatArray(cols * rows); dots = ByteArray(cols * rows * 4)
+    }
+
+    private fun pour() {
+        val short = min(width, height)
+        val w = (SHORT * width / short.toFloat()).roundToInt().coerceAtMost(LONGEST)
+        val h = (SHORT * height / short.toFloat()).roundToInt().coerceAtMost(LONGEST)
+        val effort = if (::liquid.isInitialized) liquid.effort else 32
+        liquid = Liquid(w, h, look.level / 100f).also { it.effort = effort }
+        near = FloatArray(w * h); spare = FloatArray(w * h); haze = ByteArray(w * h)
+    }
 
     /** The screen just came on: fade in from black. */
-    fun wake() { awake = 0f; waiting = false; glow = 0f }
+    fun wake() { awake = 0f; waiting = false; glow = 0f; stillFor = 0f }
 
     /** Colour of the app that is waiting, or null. */
     fun alert(colour: Int?) {
         if (colour == null) { waiting = false; return }
         target = colour
-        if (!waiting) {
-            waiting = true; since = 0f
-            if (glow < .05f) { tint[0] = Color.red(colour).toFloat(); tint[1] = Color.green(colour).toFloat(); tint[2] = Color.blue(colour).toFloat() }
-            val g = hypot(slowX, slowY)
-            if (g > .2f && ValueAnimator.areAnimatorsEnabled()) liquid.swell(slowX / g, slowY / g)
-        }
+        if (waiting) return
+        waiting = true; since = 0f; stillFor = 0f
+        if (glow < .05f) { tint[0] = Color.red(colour).toFloat(); tint[1] = Color.green(colour).toFloat(); tint[2] = Color.blue(colour).toFloat() }
+        val g = hypot(slowX, slowY)
+        if (g > .2f && ValueAnimator.areAnimatorsEnabled()) liquid.swell(slowX / g, slowY / g)
     }
 
-    fun bounds(): RectF {
-        val p = pitch(); val cx = place.x * width; val cy = place.y * height
-        return RectF(cx - Liquid.W * p / 2, cy - Liquid.H * p / 2, cx + Liquid.W * p / 2, cy + Liquid.H * p / 2)
+    /** Notices movement. Call every frame, also while resting. */
+    fun feel(dt: Float, gx: Float, gy: Float, turn: Float) {
+        if (abs(gx - restX) + abs(gy - restY) > .05f || abs(turn) > .08f) { restX = gx; restY = gy; stillFor = 0f } else stillFor += dt
     }
 
-    private fun pitch() = min(width, height) * place.size / Liquid.W
+    /** True if there is liquid under this point of the screen. */
+    fun wet(x: Float, y: Float): Boolean {
+        if (cols == 0) return false
+        val c = (x / cell).toInt().coerceIn(0, cols - 1); val r = (y / cell).toInt().coerceIn(0, rows - 1)
+        return lit[r * cols + c] > .3f
+    }
 
     /** gx, gy: gravity in g in screen axes, y down. turn: clockwise turn rate, rad/s. */
     fun advance(seconds: Float, gx: Float, gy: Float, turn: Float) {
         val dt = seconds.coerceIn(0f, .034f)
-        if (dt == 0f) return
-        clock = (clock + dt) % LAP; awake += dt; since += dt
+        if (dt == 0f || width == 0) return
+        clock = (clock + dt) % LAP; awake += dt; since += dt; sinceTuned += dt
         val g = hypot(gx, gy)
         val still = !ValueAnimator.areAnimatorsEnabled()
-        val lap = if (still) 0f else .01f * sin(clock * LAP_RATE) * min(1f, g)
+        // The lapping dies away before the liquid rests, so it never stops in mid-wave.
+        val lap = if (still) 0f else .012f * sin(clock * LAP_RATE) * min(1f, g) * (1 - smooth(REST_AFTER - 6, REST_AFTER - 2, stillFor))
         val ease = 1 - exp(-dt / .22f)
         slowX += (gx - slowX) * ease; slowY += (gy - slowY) * ease
         // Quick changes in tilt, and shakes, hit harder; the extra fades so it still ends level.
         val ax = gx + gy * lap + KICK * (gx - slowX)
         val ay = gy - gx * lap + KICK * (gy - slowY)
-        val steps = ceil(dt * 180f - .01f).toInt().coerceIn(1, 6)
-        val spin = (turn - lastTurn).coerceIn(-9f, 9f) * 1.4f / steps
+        val steps = ceil(dt * rate - .1f).toInt().coerceIn(1, 6)
+        val spin = (turn - lastTurn).coerceIn(-9f, 9f) * 1.1f / steps
         lastTurn = turn
+        val start = System.nanoTime()
         repeat(steps) { liquid.step(dt / steps, ax, ay, spin) }
+        tune((System.nanoTime() - start) / 1e6f / (dt * 60))
 
-        val follow = 1 - exp(-dt * 31f)
-        for (i in 0 until Liquid.W) for (j in 0 until Liquid.H) {
-            val k = i * Liquid.H + j
-            lit[k] += (smooth(.3f, .72f, liquid.fill(i, j)) - lit[k]) * follow
-        }
         val breath = if (still) .8f else .66f + .34f * cos((since - 1.6f) * 1.35f)
         val want = if (waiting) smooth(.25f, 1.6f, since) * breath else 0f
         glow += (want - glow) * (1 - exp(-dt * 5))
@@ -86,97 +131,79 @@ class Scene {
         tint[0] += (Color.red(target) - tint[0]) * mix
         tint[1] += (Color.green(target) - tint[1]) * mix
         tint[2] += (Color.blue(target) - tint[2]) * mix
+        shade(dt)
     }
 
-    private val dot = Paint()
-    private val points = Paint().apply { strokeCap = Paint.Cap.SQUARE; style = Paint.Style.STROKE }
-    private val soft = Paint(Paint.FILTER_BITMAP_FLAG)
-    private var spots = FloatArray(2 * max(Liquid.W * Liquid.H, 512))
+    /** Slower phones get fewer, cheaper steps. ms: cost for one 60th of a second. */
+    private fun tune(ms: Float) {
+        cost += (ms - cost) * .05f
+        if (cost < 9f || sinceTuned < 1.5f) return
+        sinceTuned = 0f
+        if (rate > 120f) rate = 120f else if (liquid.effort > 16) liquid.effort -= 8
+    }
 
-    fun draw(canvas: Canvas) {
-        canvas.drawColor(Color.BLACK)
-        if (width == 0) return
-        val fade = smooth(0f, .5f, awake)
-        backdrop(canvas, fade)
-        if (glow > .004f) halo(canvas, glow * .27f * fade)
-        val p = pitch(); val b = bounds(); val unit = p / 22.7f
-        val x0 = b.left + p / 2; val y0 = b.top + p / 2
-        var empty = 0
-        for (i in 0 until Liquid.W) for (j in 0 until Liquid.H) {
-            val l = lit[i * Liquid.H + j]
-            val x = x0 + i * p; val y = y0 + j * p
-            if (l < .12f) { spots[empty++] = x; spots[empty++] = y; continue }
-            var near = 0f
-            for (a in i - 2..i + 2) for (c in j - 2..j + 2)
-                near += if (a < 0 || c < 0 || a >= Liquid.W || c >= Liquid.H) 1f else lit[a * Liquid.H + c]
-            val deep = smooth(.6f, 1f, near / 25)
-            val fast = min(1f, liquid.speedAt(i, j) / 55)
-            // Surface looks like the clock's hour dots (small, white), body like its minute dots.
-            val size = max(1, ((8 + 4.5f * deep) * (.45f + .55f * l) * unit).roundToInt())
-            dot.color = hue((236 - (158 - 25 * glow) * deep + 90 * fast * deep) * (.3f + .7f * l) * fade, glow * (.45f + .55f * deep))
-            val left = (x - size / 2f).roundToInt().toFloat(); val top = (y - size / 2f).roundToInt().toFloat()
-            canvas.drawRect(left, top, left + size, top + size, dot)
+    private fun shade(dt: Float) {
+        val w = liquid.w; val h = liquid.h; val l = liquid
+        for (j in 0 until h) for (i in 0 until w) near[j * w + i] = smooth(.3f, .72f, l.fill(i, j))
+        repeat(2) { blur(1, w, w, h); blur(w, h, 1, w) }
+        for (k in near.indices) haze[k] = (near[k] * (1 - .8f * smooth(.5f, 1f, near[k])) * 255).toInt().toByte()
+
+        val follow = 1 - exp(-dt * 31f); val fade = fade
+        val big = cell * .56f; val little = cell * .36f; val speck = max(1, (cell * .12f).roundToInt())
+        val top = max(1f, max(tint[0], max(tint[1], tint[2])))
+        val tr = tint[0] / top * 1.2f; val tg = tint[1] / top * 1.2f; val tb = tint[2] / top * 1.2f
+        for (r in 0 until rows) {
+            val y = ((r + .5f) / rows * h - .5f).coerceIn(0f, h - 1f); val j = min(y.toInt(), h - 2); val ty = y - j
+            for (c in 0 until cols) {
+                val x = ((c + .5f) / cols * w - .5f).coerceIn(0f, w - 1f); val i = min(x.toInt(), w - 2); val tx = x - i
+                val wa = (1 - tx) * (1 - ty); val wb = tx * (1 - ty); val wc = tx * ty; val we = (1 - tx) * ty
+                val full = l.fill(i, j) * wa + l.fill(i + 1, j) * wb + l.fill(i + 1, j + 1) * wc + l.fill(i, j + 1) * we
+                val m = j * w + i
+                val around = near[m] * wa + near[m + 1] * wb + near[m + w + 1] * wc + near[m + w] * we
+                val t = r * cols + c
+                // Well inside the liquid a thin spot is noise, not a hole.
+                lit[t] += (max(smooth(.34f, .66f, full), smooth(.7f, .84f, around)) - lit[t]) * follow
+                val on = lit[t]
+                if (on < .12f) { // empty: every other dot shows as a faint speck
+                    val b = if (r and 1 == 1 || c and 1 == 1) 0f else 26 * fade
+                    put(t, b, b, b, speck); continue
+                }
+                // Skin: small white dots, like the clock's hours. Below it grey, then darker, so icons stay readable.
+                val deep = smooth(.52f, .74f, around); val far = smooth(.7f, 1f, around)
+                val fast = min(1f, l.speedAt(i, j) / 70)
+                val b = (236 - 150 * deep - 38 * far * deep + 85 * fast * deep) * (.3f + .7f * on) * fade
+                val g = (glow * 1.25f * (1 - .72f * far)).coerceIn(0f, 1f)
+                put(t, b * (1 - g + g * tr), b * (1 - g + g * tg), b * (1 - g + g * tb),
+                    max(1, ((little + (big - little) * deep) * (.5f + .5f * on)).roundToInt()))
+            }
         }
-        points.strokeWidth = max(1f, 2 * unit); points.color = grey(38 * fade)
-        canvas.drawPoints(spots, 0, empty, points)
     }
 
-    /** The faint dot grid that fades in toward the bottom of the screen. */
-    private fun backdrop(canvas: Canvas, fade: Float) {
-        val unit = width / 909f; val gap = 33.7f * unit; val top = height * .744f
-        points.strokeWidth = max(1f, 2 * unit)
-        var y = top
-        while (y < height) {
-            var n = 0; var x = gap / 2
-            while (x < width && n + 1 < spots.size) { spots[n++] = x; spots[n++] = y; x += gap }
-            points.color = grey((14 + 22 * (y - top) / (height - top)) * fade)
-            canvas.drawPoints(spots, 0, n, points)
-            y += gap
-        }
+    private fun put(t: Int, r: Float, g: Float, b: Float, size: Int) {
+        val k = t * 4
+        dots[k] = r.toInt().coerceIn(0, 255).toByte(); dots[k + 1] = g.toInt().coerceIn(0, 255).toByte()
+        dots[k + 2] = b.toInt().coerceIn(0, 255).toByte(); dots[k + 3] = min(255, size).toByte()
     }
 
-    /* The glow: a tiny blurred copy of the liquid, enlarged. */
-    private val hw = Liquid.W + 2 * M; private val hh = Liquid.H + 2 * M
-    private val haze = Bitmap.createBitmap(hw, hh, Bitmap.Config.ARGB_8888)
-    private var ha = FloatArray(hw * hh); private var hb = FloatArray(hw * hh)
-    private val pixels = IntArray(hw * hh)
-
-    private fun halo(canvas: Canvas, strength: Float) {
-        ha.fill(0f)
-        for (i in 0 until Liquid.W) for (j in 0 until Liquid.H) ha[(j + M) * hw + i + M] = lit[i * Liquid.H + j]
-        repeat(3) { blur(1, hw, hw, hh); blur(hw, hh, 1, hw) }
-        val rgb = Color.rgb(tint[0].toInt(), tint[1].toInt(), tint[2].toInt()) and 0xFFFFFF
-        for (q in pixels.indices) pixels[q] = ((ha[q] * 255 * strength).toInt().coerceIn(0, 255) shl 24) or rgb
-        haze.setPixels(pixels, 0, hw, 0, 0, hw, hh)
-        val b = bounds(); val pad = M * pitch()
-        b.inset(-pad, -pad)
-        canvas.drawBitmap(haze, null, b, soft)
-    }
-
+    /** Ignores what lies beyond the screen, so the liquid does not look thin at its edges. */
     private fun blur(stride: Int, len: Int, lineStride: Int, lines: Int) {
         for (q in 0 until lines) for (i in 0 until len) {
+            val from = max(0, i - 3); val to = min(len - 1, i + 3)
             var t = 0f
-            for (z in max(0, i - 2)..min(len - 1, i + 2)) t += ha[q * lineStride + z * stride]
-            hb[q * lineStride + i * stride] = t / 5
+            for (z in from..to) t += near[q * lineStride + z * stride]
+            spare[q * lineStride + i * stride] = t / (to - from + 1)
         }
-        val swap = ha; ha = hb; hb = swap
+        val swap = near; near = spare; spare = swap
     }
-
-    /** Same brightness, pulled toward the app's colour. */
-    private fun hue(bright: Float, amount: Float): Int {
-        val m = min(1f, amount * 1.3f); val top = max(1f, max(tint[0], max(tint[1], tint[2])))
-        fun c(t: Float) = (bright * (1 - m + m * t / top * 1.15f)).toInt().coerceIn(0, 255)
-        return Color.rgb(c(tint[0]), c(tint[1]), c(tint[2]))
-    }
-
-    private fun grey(b: Float): Int { val c = b.toInt().coerceIn(0, 255); return Color.rgb(c, c, c) }
 
     private fun smooth(a: Float, b: Float, v: Float): Float { val t = ((v - a) / (b - a)).coerceIn(0f, 1f); return t * t * (3 - 2 * t) }
 
-    private companion object {
-        const val M = 9
-        const val KICK = 1.3f
-        const val LAP_RATE = 4.6f
-        const val LAP = (2 * Math.PI / LAP_RATE * 1000).toFloat()
+    companion object {
+        private const val SHORT = 40
+        private const val LONGEST = 110
+        private const val KICK = 1.3f
+        const val REST_AFTER = 30f
+        private const val LAP_RATE = 4.6f
+        private const val LAP = (2 * Math.PI / LAP_RATE * 1000).toFloat()
     }
 }

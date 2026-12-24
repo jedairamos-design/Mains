@@ -1,12 +1,13 @@
 <resources>
     <string name="app_name">Pixel tide</string>
     <string name="description">Dot liquid that stays level as your phone moves, and glows when an app is waiting.</string>
-    <string name="hint">Drag the liquid to place it under your clock.</string>
-    <string name="size">Size</string>
+    <string name="dots">Dots across</string>
+    <string name="level">Liquid level</string>
+    <string name="percent">%d%%</string>
     <string name="set">Set as wallpaper</string>
     <string name="allow">Allow notification glow</string>
     <string name="allowed">Notification glow is on</string>
     <string name="test">Test the glow</string>
-    <string name="reset">Reset position</string>
+    <string name="reset">Reset</string>
     <string name="no_picker">This phone has no live wallpaper picker. Look for Pixel tide under Settings, Wallpaper.</string>
 </resources>

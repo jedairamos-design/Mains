@@ -1,6 +1,8 @@
 package com.pixeltide
 
+import android.annotation.TargetApi
 import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -9,8 +11,8 @@ import android.content.SharedPreferences
 import android.graphics.Color
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Bundle
 import android.service.wallpaper.WallpaperService
-import android.view.Choreographer
 import android.view.Display
 import android.view.MotionEvent
 import android.view.Surface
@@ -21,89 +23,56 @@ import kotlin.math.hypot
 class TideWallpaper : WallpaperService() {
     override fun onCreateEngine(): Engine = Tide()
 
-    private inner class Tide : Engine(), Choreographer.FrameCallback, SharedPreferences.OnSharedPreferenceChangeListener {
+    private inner class Tide : Engine(), SharedPreferences.OnSharedPreferenceChangeListener {
         private val context: Context = this@TideWallpaper
-        private val scene = Scene().apply { place = Place.load(context) }
         private val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
-        private val tilt = Tilt(context) { display?.rotation ?: Surface.ROTATION_0 }
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
-        private var running = false; private var ready = false
-        private var last = 0L
-        private var slept = true
-        private var woke = 0L
+        private lateinit var player: Player
 
         private val screen = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) { slept = true }
+            override fun onReceive(c: Context, i: Intent) = player.screenOff()
         }
 
         override fun onCreate(holder: SurfaceHolder) {
             super.onCreate(holder)
+            val preview = isPreview
+            player = Player(context, { display?.rotation ?: Surface.ROTATION_0 }) { woke -> if (preview) null else Waiting.colour(woke) }
+            player.look(Look.load(context))
             setTouchEventsEnabled(true)
             registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_OFF))
-            Place.prefs(context).registerOnSharedPreferenceChangeListener(this)
+            Look.prefs(context).registerOnSharedPreferenceChangeListener(this)
         }
 
         override fun onDestroy() {
-            pause()
             unregisterReceiver(screen)
-            Place.prefs(context).unregisterOnSharedPreferenceChangeListener(this)
+            Look.prefs(context).unregisterOnSharedPreferenceChangeListener(this)
+            player.close()
             super.onDestroy()
         }
 
-        override fun onSharedPreferenceChanged(p: SharedPreferences, key: String?) { scene.place = Place.load(context) }
+        override fun onSharedPreferenceChanged(p: SharedPreferences, key: String?) = player.look(Look.load(context))
+        override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = player.surface(holder.surface, width, height)
+        override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) = player.redraw()
+        override fun onSurfaceDestroyed(holder: SurfaceHolder) = player.surfaceGone()
+        override fun onVisibilityChanged(visible: Boolean) = player.visible(visible)
 
-        override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-            scene.resize(width, height); ready = true
-            if (isVisible) resume()
-        }
+        private fun seen() = Waiting.markSeen(System.currentTimeMillis())
 
-        override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) = paint()
-        override fun onSurfaceDestroyed(holder: SurfaceHolder) { ready = false; pause() }
-        override fun onVisibilityChanged(visible: Boolean) { if (visible) resume() else pause() }
-
-        private fun resume() {
-            if (running || !ready) return
-            running = true; last = 0L
-            if (slept) { slept = false; woke = System.currentTimeMillis(); scene.wake() }
-            tilt.start()
-            Choreographer.getInstance().postFrameCallback(this)
-        }
-
-        private fun pause() {
-            if (!running) return
-            running = false
-            tilt.stop(); Choreographer.getInstance().removeFrameCallback(this)
-        }
-
-        override fun doFrame(now: Long) {
-            if (!running) return
-            Choreographer.getInstance().postFrameCallback(this)
-            if (last == 0L) { last = now; return }
-            // About 60 frames a second, or 30 when it is only lapping, to spare the battery.
-            val gone = (now - last) / 1e9f
-            if (gone < if (scene.calm) .030f else .0145f) return
-            last = now
-            scene.alert(if (isPreview) null else Waiting.colour(woke))
-            scene.advance(gone, tilt.gx, tilt.gy, tilt.turn)
-            paint()
-        }
-
-        private fun paint() {
-            if (!ready) return
-            val canvas = try { surfaceHolder.lockHardwareCanvas() } catch (_: IllegalStateException) { null } ?: return
-            try { scene.draw(canvas) } finally { surfaceHolder.unlockCanvasAndPost(canvas) }
+        /** A tap on an empty part of the home screen, from launchers that say so. */
+        override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: Bundle?, wantsResult: Boolean): Bundle? {
+            if (action == WallpaperManager.COMMAND_TAP) seen()
+            return null
         }
 
         private var downX = 0f; private var downY = 0f
         override fun onTouchEvent(e: MotionEvent) {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y }
-                MotionEvent.ACTION_UP ->
-                    if (hypot(e.x - downX, e.y - downY) < slop && scene.bounds().contains(e.x, e.y)) Waiting.markSeen(System.currentTimeMillis())
+                MotionEvent.ACTION_UP -> if (hypot(e.x - downX, e.y - downY) < slop) player.ifWet(e.x, e.y) { seen() }
             }
         }
 
-        @android.annotation.TargetApi(Build.VERSION_CODES.O_MR1)
+        @TargetApi(Build.VERSION_CODES.O_MR1)
         override fun onComputeColors() = WallpaperColors(Color.valueOf(Color.BLACK), Color.valueOf(Color.WHITE), null)
     }
 }

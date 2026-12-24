@@ -26,7 +26,14 @@ class AndroidTest {
     private fun save(name: String, b: Bitmap) =
         File("build/shots").apply { mkdirs() }.resolve("$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
 
-    private fun Scene.shot(name: String): Bitmap = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888).also { draw(Canvas(it)); save(name, it) }
+    /** What the shader does, without the glow between dots. */
+    private fun Scene.shot(name: String): Bitmap = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888).also { b ->
+        val c = Canvas(b); val p = android.graphics.Paint(); c.drawColor(Color.BLACK)
+        for (r in 0 until rows) for (q in 0 until cols) { val k = (r * cols + q) * 4
+            fun v(i: Int) = dots[k + i].toInt() and 255
+            p.color = Color.rgb(v(0), v(1), v(2)); val e = (cell - v(3)) / 2; val x = (q * cell + e).toFloat(); val y = (r * cell + e).toFloat()
+            c.drawRect(x, y, x + v(3), y + v(3), p) }
+        save(name, b) }
     private fun Scene.run(s: Float, gx: Float = 0f, gy: Float = 1f) = repeat((s * 60).toInt()) { advance(1 / 60f, gx, gy, 0f) }
     private fun colourful(b: Bitmap): Int { var n = 0; val h = FloatArray(3)
         for (x in 0 until b.width step 3) for (y in 0 until b.height step 3) { Color.colorToHSV(b.getPixel(x, y), h); if (h[1] > .4f && h[2] > .1f) n++ }; return n }
@@ -38,6 +45,30 @@ class AndroidTest {
         s.run(4f); s.wake(); s.alert(0xFF25D366.toInt()); s.run(2.8f)
         assertTrue(colourful(s.shot("glow")) > 500)
         s.alert(null); s.run(3f); assertEquals(0, colourful(s.shot("after")))
+        assertTrue(s.wet(540f, 2200f)); assertFalse(s.wet(540f, 300f))
+    }
+
+    @Test fun lookChangesAtOnce() {
+        val s = Scene(); s.setLook(Look(50, 15)); s.resize(1080, 2400); s.run(1f)
+        val few = s.cols; val little = s.liquid.count
+        s.setLook(Look(120, 70)); s.run(1f); s.shot("fine")
+        assertEquals(50, few, 2); assertEquals(120, s.cols, 2); assertTrue(s.liquid.count > little * 4)
+        s.resize(2400, 1080); s.run(1f)
+        assertTrue(s.liquid.w > s.liquid.h)
+    }
+
+    @Test fun restsWhenLeftAloneAndWakesOnMovement() {
+        val s = Scene(); s.resize(1080, 2400); s.feel(1f, 0f, 1f, 0f)
+        repeat(40) { s.feel(1f, .01f, 1f, 0f) }; assertTrue(s.resting)
+        s.feel(.016f, .2f, .98f, 0f); assertFalse(s.resting)
+        repeat(40) { s.feel(1f, .2f, .98f, 0f) }; s.alert(Color.RED); assertFalse(s.resting)
+    }
+
+    private fun assertEquals(want: Int, got: Int, by: Int) = assertTrue("$got, wanted about $want", kotlin.math.abs(want - got) <= by)
+
+    @Test fun lookIsSaved() {
+        val c = RuntimeEnvironment.getApplication(); assertEquals(Look(80, 40), Look.load(c))
+        Look(96, 55).save(c); assertEquals(Look(96, 55), Look.load(c))
     }
 
     @Test fun accelerometerMapsToScreen() {
