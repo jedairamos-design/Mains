@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Pixel tide widget</title>
+<meta name="claude:search" content="Interactive preview of a phone home screen widget: a dot-matrix liquid made of square pixels that stays level as the phone tilts. Drag the phone or use the device's own gyro, then wake the screen with a notification to see a dim glow. Black and white, dot-matrix clock, minimal launcher look. A fluid simulation toy and widget mock-up.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@700;800&family=Hanken+Grotesk:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#111;color:#ededed;font:16px/1.5 'Hanken Grotesk',system-ui,sans-serif;overflow-x:clip}
+main{min-height:100vh;max-width:1080px;margin:auto;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:center;gap:24px;padding:24px}
+#stage{display:grid;place-items:center;height:min(92vh,860px);overflow:clip}
+#phone{height:min(86vh,800px);aspect-ratio:909/2000;border-radius:30px;background:#000;box-shadow:0 0 0 2px #4a4a4a,0 0 0 8px #1d1d1d,0 0 0 9px #3a3a3a;overflow:hidden;touch-action:none;cursor:grab;will-change:transform}
+#phone:active{cursor:grabbing}
+#phone:fullscreen{width:100vw;height:100vh;aspect-ratio:auto;border-radius:0;box-shadow:none;display:grid;place-items:center;transform:none!important}
+canvas{display:block;width:100%;height:100%}
+#phone:fullscreen canvas{width:min(100vw,45.45vh);height:auto;aspect-ratio:909/2000}
+h1{font:800 clamp(40px,6vw,60px)/1 Doto,monospace;margin:0 0 12px}
+p{margin:0;max-width:44ch;color:#bdbdbd}
+.set{margin-top:32px;display:grid;gap:12px;max-width:400px}
+button{font:inherit;font-weight:600;line-height:1.2;min-height:48px;padding:12px 16px;border-radius:4px;border:1px solid #5a5a5a;background:none;color:#ededed;cursor:pointer;text-align:left}
+button:hover{border-color:#ededed}
+#gyro{background:#ededed;color:#000;border-color:#ededed}
+:focus-visible{outline:2px solid #fff;outline-offset:3px}
+label{display:grid;grid-template-columns:7em minmax(0,1fr) 3em;align-items:center;gap:12px;min-height:44px}
+output{text-align:right;color:#bdbdbd;font-variant-numeric:tabular-nums}
+input{appearance:none;width:100%;height:44px;background:radial-gradient(circle,#777 1.5px,transparent 2px) 0 50%/12px 12px repeat-x;margin:0;cursor:pointer}
+input::-webkit-slider-thumb{appearance:none;width:20px;height:20px;background:#fff}
+input::-moz-range-thumb{width:20px;height:20px;background:#fff;border:0;border-radius:0}
+#say{min-height:3em}
+@media(max-width:680px){main{grid-template-columns:minmax(0,1fr);padding:16px;gap:16px}#stage{height:auto;padding:12px 0}#phone{height:min(78svh,740px)}.set{margin-top:24px;max-width:none}}
+</style></head><body>
+<main>
+<div id="stage"><div id="phone"><canvas id="c" role="img" aria-label="Phone home screen with a dot-matrix clock and a pixel liquid widget below it"></canvas></div></div>
+<section>
+<h1>Pixel tide</h1>
+<p>Liquid built from the same square dots as your clock. Turn the phone and it finds level again.</p>
+<div class="set">
+<button id="gyro">Use this phone’s gyro</button>
+<button id="note">Wake with a notification</button>
+<button id="wake">Wake with nothing new</button>
+<button id="full">Full screen</button>
+</div>
+<div class="set">
+<label>Turn<input id="turn" type="range" min="-180" max="180" value="0"><output id="to">0°</output></label>
+<label>Lay flat<input id="flat" type="range" min="0" max="90" value="0"><output id="fo">0°</output></label>
+<p id="say" role="status">Drag the phone to turn it.</p>
+</div>
+</section>
+</main>
+<script>{
+const $=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d'),phone=$('phone'),stage=$('stage'),say=t=>$('say').textContent=t;
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v,ss=(a,b,v)=>(v=clamp((v-a)/(b-a),0,1),v*v*(3-2*v));
+
+/* ---------- liquid: FLIP particles on the display's own dot grid ---------- */
+const W=29,H=25,nx=W+2,ny=H+2,N=nx*ny,R=.3,G=170,FILL=.43;
+const F=()=>new Float32Array(N);
+let u=F(),v=F(),pu=F(),pv=F(),du=F(),dv=F();const s=F(),rho=F(),type=new Uint8Array(N);
+for(let i=0;i<nx;i++)for(let j=0;j<ny;j++)s[i*ny+j]=i&&j&&i<nx-1&&j<ny-1?1:0;
+const X=[],Y=[];
+for(let y=ny-1-R,k=0;y>ny-1-H*FILL;y-=Math.sqrt(3)*R,k++)for(let x=1+R+(k%2)*R;x<nx-1-R;x+=2*R){X.push(x);Y.push(y)}
+const n=X.length,U=new Float32Array(n),V=new Float32Array(n),px=Float32Array.from(X),py=Float32Array.from(Y);
+let rest=0;
+const head=new Int32Array(N),next=new Int32Array(n);
+function spread(){
+  for(let it=0;it<2;it++){
+    head.fill(-1);
+    for(let p=0;p<n;p++){const c=(px[p]|0)*ny+(py[p]|0);next[p]=head[c];head[c]=p}
+    for(let p=0;p<n;p++){const ci=px[p]|0,cj=py[p]|0;
+      for(let i=Math.max(ci-1,0);i<=Math.min(ci+1,nx-1);i++)for(let j=Math.max(cj-1,0);j<=Math.min(cj+1,ny-1);j++)
+        for(let q=head[i*ny+j];q>=0;q=next[q]){if(q<=p)continue;
+          let dx=px[q]-px[p],dy=py[q]-py[p],d=dx*dx+dy*dy;if(d>4*R*R||d===0)continue;
+          d=Math.sqrt(d);const k=.5*(2*R-d)/d;dx*=k;dy*=k;px[p]-=dx;py[p]-=dy;px[q]+=dx;py[q]+=dy}
+      px[p]=clamp(px[p],1+R,nx-1-R);py[p]=clamp(py[p],1+R,ny-1-R)}
+  }
+}
+function walls(){for(let p=0;p<n;p++){
+  if(px[p]<1+R){px[p]=1+R;U[p]=0}if(px[p]>nx-1-R){px[p]=nx-1-R;U[p]=0}
+  if(py[p]<1+R){py[p]=1+R;V[p]=0}if(py[p]>ny-1-R){py[p]=ny-1-R;V[p]=0}}}
+function transfer(toGrid,ox,oy,f,d,prev,P){
+  if(toGrid){f.fill(0);d.fill(0)}
+  const off=oy?ny:1;
+  for(let p=0;p<n;p++){
+    const x=clamp(px[p],1,nx-1),y=clamp(py[p],1,ny-1);
+    const i=Math.min((x-ox)|0,nx-2),j=Math.min((y-oy)|0,ny-2),tx=x-ox-i,ty=y-oy-j;
+    const a=i*ny+j,b=a+ny,c=b+1,e=a+1,wa=(1-tx)*(1-ty),wb=tx*(1-ty),wc=tx*ty,we=(1-tx)*ty;
+    if(toGrid){const q=P[p];f[a]+=q*wa;d[a]+=wa;f[b]+=q*wb;d[b]+=wb;f[c]+=q*wc;d[c]+=wc;f[e]+=q*we;d[e]+=we}
+    else{const ok=k=>type[k]===1||type[k-off]===1?1:0;
+      const A=ok(a)*wa,B=ok(b)*wb,C=ok(c)*wc,E=ok(e)*we,D=A+B+C+E;
+      if(D>0){const pic=(A*f[a]+B*f[b]+C*f[c]+E*f[e])/D,cor=(A*(f[a]-prev[a])+B*(f[b]-prev[b])+C*(f[c]-prev[c])+E*(f[e]-prev[e]))/D;
+        P[p]=.06*pic+.94*(P[p]+cor)}}
+  }
+  if(toGrid)for(let k=0;k<N;k++)if(d[k]>0)f[k]/=d[k];
+}
+function density(){
+  rho.fill(0);
+  for(let p=0;p<n;p++){const x=px[p]-.5,y=py[p]-.5,i=x|0,j=y|0,tx=x-i,ty=y-j,a=i*ny+j;
+    rho[a]+=(1-tx)*(1-ty);rho[a+ny]+=tx*(1-ty);rho[a+ny+1]+=tx*ty;rho[a+1]+=(1-tx)*ty}
+  if(!rest){let t=0,c=0;for(let k=0;k<N;k++)if(type[k]===1){t+=rho[k];c++}rest=t/c}
+}
+function step(dt,gx,gy,spin){
+  const cx=nx/2,cy=ny/2,damp=Math.exp(-dt*(.7+1.6*(1-Math.min(1,Math.hypot(gx,gy)/G))));
+  for(let p=0;p<n;p++){
+    U[p]=clamp((U[p]+gx*dt+spin*(py[p]-cy))*damp,-100,100);V[p]=clamp((V[p]+gy*dt-spin*(px[p]-cx))*damp,-100,100);
+    px[p]+=U[p]*dt;py[p]+=V[p]*dt}
+  walls();spread();
+  for(let k=0;k<N;k++)type[k]=s[k]?0:2;
+  for(let p=0;p<n;p++)type[(px[p]|0)*ny+(py[p]|0)]=1;
+  transfer(1,0,.5,u,du,0,U);transfer(1,.5,0,v,dv,0,V);
+  for(let i=0;i<nx;i++)for(let j=0;j<ny;j++){const k=i*ny+j;
+    if(!s[k]||(i&&!s[k-ny]))u[k]=0;if(!s[k]||(j&&!s[k-1]))v[k]=0}
+  pu.set(u);pv.set(v);density();
+  for(let it=0;it<36;it++)for(let i=1;i<nx-1;i++)for(let j=1;j<ny-1;j++){const k=i*ny+j;if(type[k]!==1)continue;
+    const l=s[k-ny],r=s[k+ny],t=s[k-1],b=s[k+1],S=l+r+t+b;if(!S)continue;
+    let div=u[k+ny]-u[k]+v[k+1]-v[k];const c=rho[k]-rest;if(c>0)div-=c;
+    const q=-div/S*1.9;u[k]-=l*q;u[k+ny]+=r*q;v[k]-=t*q;v[k+1]+=b*q}
+  transfer(0,0,.5,u,0,pu,U);transfer(0,.5,0,v,0,pv,V);
+}
+function swell(){for(let p=0;p<n;p++){const d=px[p]-nx/2;V[p]-=gyV*46*Math.exp(-d*d/22);U[p]-=gxV*46*Math.exp(-((py[p]-ny/2)**2)/22)}}
+
+/* ---------- how the phone is held ---------- */
+let ang=0,lean=0,live=false,sensor=null,gxV=0,gyV=1,lastW=0,shown=0,demo=calm?0:performance.now();
+const setTurn=a=>{ang=((a+180)%360+360)%360-180;$('turn').value=ang;$('to').textContent=Math.round(ang)+'°'};
+$('turn').oninput=e=>{demo=0;setTurn(+e.target.value)};
+$('flat').oninput=e=>{demo=0;lean=+e.target.value;$('fo').textContent=lean+'°'};
+let drag=null;
+const pt=e=>{const r=phone.getBoundingClientRect();return Math.atan2(e.clientY-r.top-r.height/2,e.clientX-r.left-r.width/2)*180/Math.PI};
+phone.onpointerdown=e=>{phone.setPointerCapture(e.pointerId);drag={a:pt(e),x:e.clientX,y:e.clientY,m:0}};
+phone.onpointermove=e=>{if(!drag)return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>8)drag.m=1;
+  const a=pt(e);if(drag.m&&!live){demo=0;let d=a-drag.a;d=((d+180)%360+360)%360-180;setTurn(ang+d)}drag.a=a};
+phone.onpointerup=()=>{if(drag&&!drag.m){if(!on){sleepUntil=0}else if(note){note=false;say('Seen. The glow fades and the liquid goes back to idle.')}}drag=null};
+phone.onpointercancel=()=>drag=null;
+
+const ios=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+let got=false;
+function onMotion(e){const a=e.accelerationIncludingGravity;if(!a||a.x==null)return;
+  const f=(ios?-1:1)/9.81,t=(screen.orientation?.angle||0)*Math.PI/180;
+  const x=(a.x*Math.cos(t)-a.y*Math.sin(t))*f,up=(a.x*Math.sin(t)+a.y*Math.cos(t))*f;
+  sensor={x:clamp(-x,-2.2,2.2),y:clamp(up,-2.2,2.2),w:-(e.rotationRate?.gamma||0)*Math.PI/180};
+  if(!got){got=true;live=true;demo=0;setTurn(0);phone.style.transform='';$('gyro').textContent='Gyro is on';say('Turn, tip and shake your phone. Full screen also locks it upright.')}}
+function listen(){addEventListener('devicemotion',onMotion);
+  setTimeout(()=>{if(!got)say('No motion reaches this view. Open the page in Chrome on your phone, or keep dragging here.')},1500)}
+$('gyro').onclick=async()=>{say('Asking for motion access…');
+  try{
+    const ask=window.DeviceMotionEvent?.requestPermission;
+    if(window.claude?.use){const p=await window.claude.use('permissions');if(p)await p.request(['motion'])}
+    if(ask&&await ask.call(DeviceMotionEvent)!=='granted')throw 0;
+    listen()
+  }catch{say('Motion access was not given here. Open the page in Chrome on your phone, or keep dragging.')}};
+if(window.claude?.use&&!window.DeviceMotionEvent?.requestPermission)window.claude.use('permissions').then(async p=>{if(p&&await p.state('motion')==='granted')addEventListener('devicemotion',onMotion)}).catch(()=>{});
+$('full').onclick=async()=>{try{await phone.requestFullscreen();await screen.orientation.lock('portrait')}catch{if(!document.fullscreenElement)say('Full screen is not available in this view.')}};
+
+/* ---------- screen off, wake, notification ---------- */
+let on=true,note=false,pend=false,sleepUntil=0,woke=-1e4,glow=0;
+function cycle(k){stage.scrollIntoView({block:'nearest',behavior:calm?'auto':'smooth'});on=false;pend=k;note=false;glow=0;sleepUntil=performance.now()+1100;say('Screen off…')}
+$('note').onclick=()=>cycle(true);$('wake').onclick=()=>cycle(false);
+
+/* ---------- drawing, in the screenshot's 909 × 2000 space ---------- */
+const P=22.7,X0=454.5-14*P,Y0=868,L=F(),lit=F();
+const DIG=['00100 01010 10001 10001 10001 01010 00100','00100 01100 10100 00100 00100 00100 11111','01110 10001 00001 00010 00100 01000 11111','01110 10001 00001 00110 00001 10001 01110','00010 00110 01010 10010 11111 00010 00010','11111 10000 11110 00001 00001 10001 01110','01110 10000 10000 11110 10001 10001 01110','11111 00001 00010 00010 00100 01000 01000','01110 10001 10001 01110 10001 10001 01110','01110 10001 10001 01111 00001 00001 01110'].map(d=>d.split(' '));
+let k=1;
+const sq=(x,y,z,c)=>{const w=Math.max(1,Math.round(z*k));g.fillStyle=c;g.fillRect(Math.round(x*k-w/2),Math.round(y*k-w/2),w,w)};
+const grey=(b)=>{b=clamp(b,0,255)|0;return`rgb(${b},${b},${b})`};
+function size(){const r=cv.clientWidth*Math.min(devicePixelRatio||1,3);cv.width=Math.round(r);cv.height=Math.round(r*2000/909);k=cv.width/909}
+const ro=new ResizeObserver(size);ro.observe(cv);size();
+/* halo: a tiny blurred copy of the liquid, enlarged */
+const M=9,hw=W+2*M,hh=H+2*M,hc=document.createElement('canvas');hc.width=hw;hc.height=hh;
+const hg=hc.getContext('2d'),hi=hg.createImageData(hw,hh);hi.data.fill(255);
+let ha=new Float32Array(hw*hh),hb=new Float32Array(hw*hh);
+function halo(a){
+  ha.fill(0);for(let i=0;i<W;i++)for(let j=0;j<H;j++)ha[(j+M)*hw+i+M]=L[(i+1)*ny+j+1];
+  for(let r=0;r<3;r++){
+    for(const[st,len,o,m]of[[1,hw,hw,hh],[hw,hh,1,hw]]){
+      for(let q=0;q<m;q++)for(let i=0;i<len;i++){let t=0;for(let d=-2;d<=2;d++){const z=i+d;if(z>=0&&z<len)t+=ha[q*o+z*st]}hb[q*o+i*st]=t/5}
+      [ha,hb]=[hb,ha]}}
+  for(let q=0;q<hw*hh;q++)hi.data[q*4+3]=ha[q]*255*a;
+  hg.putImageData(hi,0,0);g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
+  g.drawImage(hc,(X0-(M+.5)*P)*k,(Y0-(M+.5)*P)*k,hw*P*k,hh*P*k);
+}
+function clock(){
+  const d=new Date(),t=[d.getHours(),d.getMinutes()].map(q=>String(q).padStart(2,'0'));
+  t.forEach((q,r)=>[...q].forEach((c,m)=>DIG[c].forEach((row,j)=>[...row].forEach((b,i)=>{if(b==='1')sq(330+(i+m*6)*P,268+r*170+j*P,r?12:8,r?'#a5a5a5':'#fff')}))));
+  g.save();g.scale(k,k);g.textAlign='center';g.textBaseline='middle';
+  g.fillStyle='#e8e8e8';g.font='800 35px Doto,monospace';g.fillText(d.toLocaleDateString('en',{weekday:'long'}),454,622);
+  g.fillStyle='#b0b0b0';g.font='700 35px Doto,monospace';g.fillText(String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0'),454,659);
+  g.fillStyle='#d8d8d8';g.beginPath();g.arc(473,743,16,0,7);g.fill();g.fillStyle='#ebebeb';g.beginPath();g.arc(443,735,23.5,0,7);g.fill();g.fillRect(443,743,30,15.8);
+  g.strokeStyle='#f0f0f0';g.lineWidth=2.2;for(let i=0;i<6;i++){g.beginPath();g.arc(435+i%3*19.7,1581+(i/3|0)*19.5,5.8,0,7);g.stroke()}
+  g.strokeStyle='#bcbcbc';g.lineWidth=4;g.lineJoin='round';g.strokeRect(236.5,1930.5,32,32);g.beginPath();g.arc(454,1946,17,0,7);g.stroke();g.beginPath();g.moveTo(642,1946);g.lineTo(669,1931);g.lineTo(669,1961);g.closePath();g.stroke();
+  g.restore();
+  for(let y=1488;y<2000;y+=33.7)for(let x=17;x<909;x+=33.7)sq(x,y,2,grey(14+22*(y-1488)/512));
+}
+function liquid(a){
+  for(let i=1;i<=W;i++)for(let j=1;j<=H;j++){const c=i*ny+j;lit[c]+=(ss(.3,.72,rho[c]/rest)-lit[c])*.4;L[c]=lit[c]}
+  if(glow>.004)halo(glow*.26*a);
+  for(let i=1;i<=W;i++)for(let j=1;j<=H;j++){
+    const c=i*ny+j,x=X0+(i-1)*P,y=Y0+(j-1)*P,l=L[c];
+    if(l<.12){sq(x,y,2,grey(38*a));continue}
+    let t=0;for(let p=-2;p<=2;p++)for(let q=-2;q<=2;q++){const I=i+p,J=j+q;t+=I<1||J<1||I>W||J>H?1:L[I*ny+J]}
+    const deep=ss(.6,1,t/25),sp=Math.min(1,Math.hypot(u[c],v[c])/55);
+    /* surface = hour dots (small, white); body = minute dots (larger, grey) */
+    sq(x,y,(8+4.5*deep)*(.45+.55*l),grey((236-(158-52*glow)*deep+90*sp*deep)*(.3+.7*l)*a));
+  }
+}
+
+let prev=performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  const dt=Math.min(.033,(now-prev)/1000);prev=now;if(dt<=0)return;
+  if(demo){const t=(now-demo)/1000-.6;if(t>5)demo=0;else if(t>0)setTurn(Math.sin(t/5*Math.PI*2)*-34*Math.sin(t/5*Math.PI));if(!demo)setTurn(0)}
+  let w,gx,gy;
+  if(live&&sensor){gx=sensor.x;gy=sensor.y;w=sensor.w}
+  else{const d=ang-shown;let e=((d+180)%360+360)%360-180;const m=e*(1-Math.exp(-dt*16));shown+=m;w=m*Math.PI/180/dt;
+    const a=shown*Math.PI/180,f=Math.cos(lean*Math.PI/180);gx=Math.sin(a)*f;gy=Math.cos(a)*f;
+    const S=Math.abs(Math.sin(a)),C=Math.abs(Math.cos(a)),fit=clamp(stage.clientWidth/(phone.offsetWidth*C+phone.offsetHeight*S+24),.6,1);
+    phone.style.transform=`rotate(${shown.toFixed(2)}deg) scale(${fit.toFixed(3)})`}
+  const gl=Math.hypot(gx,gy)||1;gxV=gx/gl;gyV=gy/gl;
+  /* idle lapping: a breath of sideways pull near the liquid's own sloshing rate */
+  const lap=calm?0:.008*Math.sin(now/1000*3.5)*Math.min(1,gl);
+  const ax=(gx+gyV*lap)*G,ay=(gy-gxV*lap)*G,spin=clamp(w-lastW,-6,6)*.8/2;lastW=w;
+  step(dt/2,ax,ay,spin);step(dt/2,ax,ay,spin);
+  if(!on&&now>sleepUntil){on=true;woke=now;note=pend;if(note)swell();say(note?'Something is waiting, so the liquid glows. Tap the phone screen to clear it.':'Nothing new, so there is no glow.')}
+  const since=(now-woke)/1000;
+  const want=note&&on?ss(.25,1.6,since)*(calm?.8:.66+.34*Math.cos((since-1.6)*1.35)):0;
+  glow+=(want-glow)*(1-Math.exp(-dt*5));
+  g.fillStyle='#000';g.fillRect(0,0,cv.width,cv.height);
+  if(on){const a=ss(0,.5,since);liquid(a);g.globalAlpha=a;clock();g.globalAlpha=1}
+}
+for(let i=0;i<30;i++)step(1/120,0,G,0);
+requestAnimationFrame(frame);
+}</script>
+</body></html>
