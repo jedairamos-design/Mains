@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Phone sonar</title>
+<meta name="claude:search" content="A sonar that runs in a phone's browser. The speaker plays short chirps, the microphone hears the echoes, and the page shows the distance to the nearest strong reflector, a scrolling echo picture and a strength graph. Has pitch, volume and range controls, plus a simulated wall to try without a microphone. Also called echolocation, acoustic radar or ultrasonic range finder.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#2a1330;--deep:#1a0a20;--ink:#ffeade;--soft:#d3b3c4;--hot:#ff6f61;--line:#694a70}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Outfit,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1100px;margin:auto;padding:16px;display:grid;gap:16px}
+header{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:4px 24px}
+h1{font-size:32px;line-height:1.05;font-weight:600;margin:0}
+h2{font-size:20px;margin:0 0 4px}
+p{margin:0;max-width:68ch}
+#reading{font-size:clamp(56px,17vw,104px);line-height:1;font-weight:600;font-variant-numeric:tabular-nums}
+#status{color:var(--soft);min-height:3em}
+#scope{display:block;width:100%;height:min(46vh,420px);background:var(--deep);border-radius:6px}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+button{font:600 16px Outfit,system-ui,sans-serif;min-height:48px;padding:0 18px;border-radius:6px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+button.main{background:var(--hot);border-color:var(--hot);color:#2a0b10;flex:1 1 160px}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 28px}
+label span{display:flex;justify-content:space-between;gap:12px}
+output{color:var(--soft)}
+input{width:100%;height:44px;margin:0;accent-color:var(--hot)}
+.help{border-top:1px solid var(--line);padding-top:16px;display:grid;gap:16px}
+ul{margin:0;padding-left:20px;max-width:68ch}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Phone sonar</h1>
+    <div id="reading">–.–– m</div>
+  </header>
+  <p id="status" role="status">Point the phone at a wall about 1 m away, turn the volume up to about half, and press Start.</p>
+  <canvas id="scope" role="img" aria-label="Echo strength against distance, with recent pings scrolling down"></canvas>
+  <div class="row">
+    <button id="start" class="main">Start sonar</button>
+    <button id="sim">Try a simulated wall</button>
+    <button id="learn" disabled>Ignore what's here now</button>
+  </div>
+  <div class="controls">
+    <label id="wallBox" hidden><span>Simulated wall <output id="wallOut"></output></span><input id="wall" type="range" min="0.4" max="4.8" step="0.05" value="1.6"></label>
+    <label><span>Chirp pitch <output id="pitchOut"></output></span><input id="pitch" type="range" min="4" max="20" step="0.5" value="7"></label>
+    <label><span>Chirp volume <output id="volumeOut"></output></span><input id="volume" type="range" min="5" max="100" step="5" value="50"></label>
+    <label><span>Show up to <output id="rangeOut"></output></span><input id="range" type="range" min="1" max="5" step="0.5" value="3"></label>
+  </div>
+  <section class="help">
+    <div>
+      <h2>Getting a good echo</h2>
+      <ul>
+        <li>Aim the edge with the main speaker at something large, hard and flat. Take off a case that covers it, and disconnect any headphones.</li>
+        <li>Start with a low pitch. Once you have a steady reading, raise it until the chirp signal drops: that is the limit of your phone's speaker and mic.</li>
+        <li>If an echo never moves when you do, point at open space and press “Ignore what's here now”.</li>
+        <li>Anything nearer than 30 cm is hidden by the chirp itself. Readings can be off by several centimetres because the speaker and mic sit apart.</li>
+      </ul>
+    </div>
+    <p>High chirps can be loud even if you can't hear them. Keep the phone away from ears, and stop if a child or pet reacts. Sound is analysed on this device and is never saved or sent. This is an experiment: don't rely on it for navigation or safety.</p>
+  </section>
+</main>
+<script src="dsp.js"></script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const { Sonar, simulate, SWEEP, BLIND_M } = SonarDSP;
+const ROWS = 140;
+const canvas = $('scope'), g = canvas.getContext('2d');
+let sonar = null, ctx = null, stream = null, source = null, gain = null, nodes = [];
+let mode = 'off', session = 0, timer = 0, simPos = 0;
+let pending = new Float32Array(0), history = [], last = null, warning = '';
+
+const say = (text) => { if ($('status').textContent !== text) $('status').textContent = text; };
+
+function labels() {
+  const p = +$('pitch').value;
+  const centre = sonar ? sonar.centre / 1000 : p;
+  $('pitchOut').textContent = `${(centre - SWEEP / 2000).toFixed(1)}–${(centre + SWEEP / 2000).toFixed(1)} kHz`;
+  $('volumeOut').textContent = `${$('volume').value}%`;
+  $('rangeOut').textContent = `${(+$('range').value).toFixed(1)} m`;
+  $('wallOut').textContent = `${(+$('wall').value).toFixed(2)} m`;
+}
+
+// ---- Drawing ----
+// Echo strength in dB below the direct chirp, corrected for distance, as 0 to 1.
+const strength = (v, metres) => Math.max(0, Math.min(1, (20 * Math.log10(v * Math.max(metres, .3) + 1e-9) + 55) / 45));
+const STOPS = [[26, 10, 32], [92, 33, 92], [255, 111, 97], [255, 234, 222]];
+const PALETTE = Array.from({ length: 256 }, (_, i) => {
+  const x = i / 255 * 3, k = Math.min(2, Math.floor(x));
+  return STOPS[k].map((c, j) => c + (STOPS[k + 1][j] - c) * (x - k));
+});
+
+function draw() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  const W = Math.round(w * dpr), H = Math.round(h * dpr);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#1a0a20'; g.fillRect(0, 0, w, h);
+  const max = +$('range').value, graph = h * .36, fallTop = graph + 26;
+  const X = (m) => m / max * w;
+  if (history.length) {
+    const cols = Math.min(W, 600), img = new ImageData(cols, ROWS);
+    for (let y = 0; y < ROWS; y++) {
+      const item = history[y];
+      for (let x = 0; x < cols; x++) {
+        const m = (x + .5) / cols * max;
+        const c = PALETTE[Math.round((item ? strength(peakAt(item, m, max / cols), m) : 0) * 255)];
+        img.data.set([c[0], c[1], c[2], 255], (y * cols + x) * 4);
+      }
+    }
+    const off = document.createElement('canvas'); off.width = cols; off.height = ROWS;
+    off.getContext('2d').putImageData(img, 0, 0);
+    g.drawImage(off, 0, fallTop, w, h - fallTop);
+    g.strokeStyle = '#ffeade'; g.lineWidth = 2; g.beginPath();
+    for (let x = 0; x <= w; x++) {
+      const m = x / w * max, y = graph - strength(peakAt(history[0], m, max / w), m) * (graph - 24);
+      x ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.stroke();
+  }
+  g.fillStyle = '#4a2851cc'; g.fillRect(0, 0, X(BLIND_M), h);
+  g.font = '13px Outfit, system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#d3b3c4';
+  const step = max <= 2 ? .5 : 1;
+  for (let m = step; m < max - .1; m += step) g.fillText(`${m} m`, X(m), graph + 18);
+  if (last && last.distance && last.distance < max) {
+    const x = X(last.distance);
+    g.strokeStyle = '#ff6f61'; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#ffeade'; g.textAlign = x > w - 70 ? 'right' : 'left';
+    g.fillText(`${last.distance.toFixed(2)} m`, x + (x > w - 70 ? -6 : 6), 16);
+  }
+  if (!history.length) { g.fillText('Echoes will appear here', w / 2, h * .65); }
+}
+// Strongest value under one pixel, so that narrow echoes are never skipped.
+function peakAt(p, metres, width) {
+  const a = Math.round(metres / sonar.binM), b = Math.max(a + 1, Math.round((metres + width) / sonar.binM));
+  let v = 0;
+  for (let i = a; i < b && i < p.length; i++) if (p[i] > v) v = p[i];
+  return v;
+}
+
+// ---- Running ----
+function feed(block) {
+  const joined = new Float32Array(pending.length + block.length);
+  joined.set(pending); joined.set(block, pending.length);
+  pending = joined;
+  // After a stall, jump to the present instead of catching up.
+  if (pending.length > sonar.n + 4 * sonar.period) pending = pending.slice(-sonar.n);
+  while (pending.length >= sonar.n) {
+    show(sonar.process(pending.subarray(0, sonar.n)));
+    pending = pending.slice(sonar.period);
+  }
+}
+
+function show(r) {
+  last = r;
+  $('learn').disabled = r.learning || !r.heard;
+  $('learn').textContent = sonar.background ? 'Stop ignoring' : "Ignore what's here now";
+  if (r.profile) { history.unshift(r.profile); history.length = Math.min(history.length, ROWS); }
+  $('reading').textContent = r.distance ? `${r.distance.toFixed(2)} m` : '–.–– m';
+  const tag = mode === 'sim' ? 'Simulated echoes, not a real measurement. ' : warning;
+  if (!r.heard) say(tag + "The mic can't hear the chirp. Raise the volume, lower the pitch, turn off silent mode or disconnect headphones.");
+  else if (r.learning) say(tag + 'Learning this background. Hold still.');
+  else say(tag + `${r.distance ? 'Echo found.' : 'No clear echo.'} Chirp signal: ${r.signalDb > 45 ? 'strong' : r.signalDb > 32 ? 'fair' : 'weak'} (${Math.round(r.signalDb / 5) * 5} dB).`);
+  draw();
+}
+
+function reset(sampleRate) {
+  sonar = new Sonar(sampleRate, +$('pitch').value * 1000);
+  pending = new Float32Array(0); history = []; last = null; simPos = 0;
+  labels();
+}
+
+function playChirps() {
+  if (source) { source.stop(); source.disconnect(); }
+  const buffer = ctx.createBuffer(1, sonar.period, ctx.sampleRate);
+  buffer.copyToChannel(sonar.pingBuffer(), 0);
+  source = ctx.createBufferSource();
+  source.buffer = buffer; source.loop = true;
+  source.connect(gain); source.start();
+}
+
+function stop(message) {
+  session++;
+  clearInterval(timer);
+  if (source) { source.stop(); source = null; }
+  for (const n of nodes) n.disconnect();
+  nodes = [];
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  if (ctx) ctx.close();
+  try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch {}
+  stream = ctx = gain = null; mode = 'off'; last = null; warning = '';
+  $('start').textContent = 'Start sonar'; $('sim').textContent = 'Try a simulated wall';
+  $('wallBox').hidden = true; $('learn').disabled = true;
+  $('learn').textContent = "Ignore what's here now";
+  $('reading').textContent = '–.–– m';
+  say(message || 'Stopped.');
+  draw();
+}
+
+async function start() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return say('This view has no microphone access. Open the page over https in Safari or Chrome. You can still try the simulated wall.');
+  }
+  const mine = ++session;
+  mode = 'mic'; $('start').textContent = 'Stop'; say('Waiting for the microphone…');
+  let got = null;
+  try {
+    // Made before the first await, while the tap still counts as permission to play sound.
+    ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    ctx.resume();
+    const context = ctx;
+    try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch {}
+    // Voice processing would remove the very echoes we want.
+    got = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    if (mine !== session) return got.getTracks().forEach((t) => t.stop());
+    stream = got;
+    const track = stream.getAudioTracks()[0], set = track.getSettings ? track.getSettings() : {};
+    if (set.echoCancellation || set.noiseSuppression) warning = "This browser is still filtering the mic, so echoes may be missing. ";
+    track.onended = () => { if (mine === session) stop('The microphone was disconnected.'); };
+    await context.resume();
+    const mic = context.createMediaStreamSource(stream);
+    let tap;
+    try {
+      await context.audioWorklet.addModule('capture-worklet.js');
+      tap = new AudioWorkletNode(context, 'capture');
+      tap.port.onmessage = (e) => { if (mine === session) feed(e.data); };
+    } catch { // Older browsers, or a host that blocks worklets
+      tap = context.createScriptProcessor(1024, 1, 1);
+      tap.onaudioprocess = (e) => { if (mine === session) feed(e.inputBuffer.getChannelData(0).slice()); };
+    }
+    if (mine !== session) return;
+    reset(context.sampleRate);
+    gain = context.createGain(); gain.gain.value = $('volume').value / 100;
+    gain.connect(context.destination);
+    mic.connect(tap); tap.connect(context.destination); // the tap outputs silence
+    nodes = [mic, tap, gain];
+    playChirps();
+    say('Listening…');
+  } catch (e) {
+    if (mine !== session) return;
+    stop(e.name === 'NotAllowedError'
+      ? 'The microphone is blocked. If you just allowed it, press Start again. In the Claude app it is unavailable: open this page in Safari or Chrome instead.'
+      : e.name === 'NotFoundError' ? 'No microphone was found on this device.'
+      : `The sonar could not start (${e.name || 'unknown error'}).`);
+  }
+}
+
+function startSim() {
+  mode = 'sim'; session++;
+  $('sim').textContent = 'Stop simulation'; $('wallBox').hidden = false;
+  reset(48000);
+  timer = setInterval(() => {
+    const wall = +$('wall').value;
+    feed(simulate({ sampleRate: 48000, centre: sonar.centre, count: sonar.period, start: simPos, noise: .004,
+      echoes: [{ distance: wall, level: .07 / wall }, { distance: wall + .55, level: .02 / wall }] }));
+    simPos += sonar.period;
+  }, 120);
+}
+
+$('start').onclick = () => { const was = mode; if (was !== 'off') stop(); if (was !== 'mic') start(); };
+$('sim').onclick = () => { const was = mode; if (was !== 'off') stop(); if (was !== 'sim') startSim(); };
+$('learn').onclick = () => {
+  if (!sonar) return;
+  if (sonar.background) sonar.clearBackground(); else { sonar.learnBackground(); $('learn').disabled = true; }
+};
+$('pitch').oninput = labels;
+$('pitch').onchange = () => { if (sonar && mode !== 'off') { reset(sonar.sr); if (source) playChirps(); } else { sonar = null; history = []; labels(); draw(); } };
+$('volume').oninput = () => { labels(); if (gain) gain.gain.setTargetAtTime($('volume').value / 100, ctx.currentTime, .02); };
+$('range').oninput = () => { labels(); draw(); };
+$('wall').oninput = labels;
+document.addEventListener('visibilitychange', () => { if (document.hidden && mode !== 'off') stop('Stopped while the page was in the background.'); });
+new ResizeObserver(draw).observe(canvas);
+labels();
+}
+</script>
+</body>
+</html>
