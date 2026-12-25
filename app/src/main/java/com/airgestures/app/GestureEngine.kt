@@ -1,90 +1,152 @@
 package com.airgestures.app
 
+import kotlin.math.hypot
+
 /**
- * Decides whether the user *means* a gesture, from a stream of per-frame poses.
+ * Decides whether the user *means* a gesture, from a stream of hands.
  *
- * A pose alone proves little: scratching your nose passes for a pinch. So the engine wants an open
- * palm first (unless [requirePalm] is off), then a pose held still, and then the hand to let go of
- * that pose before anything can trigger again.
+ * A shape alone proves little: scratching your nose passes for a pinch. So the engine wants an open
+ * palm first (unless [requirePalm] is off). After that it stays ready while gestures keep coming, so
+ * one palm is enough to go back, back, home. Held gestures must also be let go before the next one.
  */
 class GestureEngine {
     enum class Phase { IDLE, READY, RELEASE }
 
     sealed interface Event {
         data object Ready : Event
-        data class Triggered(val pose: Pose) : Event
+        data class Triggered(val gesture: Gesture) : Event
     }
 
     var requirePalm = true
 
-    /** Poses that have an action. Others are ignored, so they cannot use up the ready window. */
-    var enabled: Set<Pose> = emptySet()
+    /** Gestures that have an action. Others are ignored. */
+    var enabled: Set<Gesture> = emptySet()
+
+    /** Enabled gestures after which more are expected, so no new palm is needed. */
+    var keepsReady: Set<Gesture> = emptySet()
 
     var phase = Phase.IDLE
         private set
 
+    private val sweeps = SweepDetector()
+    private var readyUntil = 0L
+
     private var held: Pose? = null
     private var heldSince = 0L
     private var heldSeen = 0L
-    private var readyUntil = 0L
-    private var triggered: Pose? = null
+    private var heldX = 0f
+    private var heldY = 0f
+
+    /**
+     * Whether a fist would be deliberate. Hands relax into a fist after pointing or a thumbs up, so
+     * it only counts when the hand was open, or out of sight, just before.
+     */
+    private var fistCounts = true
+    private var lastHand = 0L
+
+    private var triggered: Gesture? = null
     private var triggeredSeen = 0L
 
     fun reset() {
         phase = Phase.IDLE
         held = null
         triggered = null
+        sweeps.reset()
     }
 
     /** Feed one camera frame. [now] is any clock in milliseconds that never goes backwards. */
-    fun onFrame(now: Long, pose: Pose?): Event? {
+    fun onFrame(now: Long, hand: Hand?): Event? {
+        val pose = hand?.pose
+        if (hand != null) lastHand = now
+        if (pose == Pose.OPEN_PALM || now - lastHand > GAP_MS) fistCounts = true
+
         if (phase == Phase.RELEASE) {
-            if (pose == triggered) triggeredSeen = now
+            if (pose == triggered?.pose) triggeredSeen = now
             if (now - triggeredSeen < RELEASE_MS) return null
+            val stayReady = triggered in keepsReady
             reset()
+            if (stayReady) stayReady(now)
         }
 
-        trackHold(now, pose)
+        trackHold(now, hand)
         val heldFor = if (held == null) 0 else heldSeen - heldSince
+        if (held != Pose.OPEN_PALM && held != Pose.FIST && heldFor >= HOLD_MS) fistCounts = false
 
         if (!requirePalm) {
             phase = Phase.READY
         } else if (held == Pose.OPEN_PALM && heldFor >= PALM_HOLD_MS) {
             val wasIdle = phase == Phase.IDLE
-            phase = Phase.READY
-            readyUntil = now + READY_WINDOW_MS
+            stayReady(now)
             return if (wasIdle) Event.Ready else null
         } else if (phase == Phase.READY && now > readyUntil) {
             phase = Phase.IDLE
         }
-
-        val candidate = held
-        val needed = if (requirePalm) TRIGGER_HOLD_MS else TRIGGER_HOLD_NO_PALM_MS
-        if (phase == Phase.READY && candidate in enabled && heldFor >= needed) {
-            phase = Phase.RELEASE
-            triggered = candidate
-            triggeredSeen = now
-            held = null
-            return Event.Triggered(candidate!!)
+        if (phase != Phase.READY) {
+            sweeps.reset()
+            return null
         }
-        return null
+
+        val sweep = sweeps.onFrame(now, hand)
+        if (sweep != null && sweep in enabled) {
+            held = null
+            fistCounts = false
+            if (sweep in keepsReady) stayReady(now) else reset()
+            return Event.Triggered(sweep)
+        }
+
+        val candidate = held?.let(Gesture::of) ?: return null
+        if (candidate !in enabled || heldFor < holdTime(candidate)) return null
+        if (candidate == Gesture.FIST && !fistCounts) return null
+        phase = Phase.RELEASE
+        triggered = candidate
+        triggeredSeen = now
+        fistCounts = false
+        held = null
+        return Event.Triggered(candidate)
     }
 
-    /** The model drops a frame now and then, so a short gap does not restart the hold. */
-    private fun trackHold(now: Long, pose: Pose?) {
-        when {
-            pose != null && pose == held && now - heldSeen <= GAP_MS -> heldSeen = now
-            pose != null -> { held = pose; heldSince = now; heldSeen = now }
-            held != null && now - heldSeen > GAP_MS -> held = null
+    private fun stayReady(now: Long) {
+        phase = Phase.READY
+        readyUntil = now + READY_WINDOW_MS
+    }
+
+    private fun holdTime(gesture: Gesture) = when {
+        !requirePalm -> HOLD_NO_PALM_MS
+        // A relaxing hand closes into a fist, and a finger about to sweep is a point.
+        gesture == Gesture.FIST || gesture == Gesture.POINT -> HOLD_LONG_MS
+        else -> HOLD_MS
+    }
+
+    private fun trackHold(now: Long, hand: Hand?) {
+        val pose = hand?.pose
+        if (pose == null) {
+            // The model drops a frame now and then, so a short gap does not restart the hold.
+            if (held != null && now - heldSeen > GAP_MS) held = null
+            return
         }
+        // Showing a palm is allowed to be a wave. Everything else has to be held still, which
+        // keeps hands that are just passing by from triggering anything.
+        val moved = pose != Pose.OPEN_PALM &&
+            hypot(hand.centreX - heldX, hand.centreY - heldY) > STILL_RADIUS * hand.palm
+        if (pose != held || now - heldSeen > GAP_MS || moved) {
+            held = pose
+            heldSince = now
+            heldX = hand.centreX
+            heldY = hand.centreY
+        }
+        heldSeen = now
     }
 
     companion object {
         const val PALM_HOLD_MS = 400L
-        const val TRIGGER_HOLD_MS = 300L
-        const val TRIGGER_HOLD_NO_PALM_MS = 700L
-        const val READY_WINDOW_MS = 4_000L
-        const val RELEASE_MS = 500L
+        const val HOLD_MS = 300L
+        const val HOLD_LONG_MS = 600L
+        const val HOLD_NO_PALM_MS = 700L
+        const val READY_WINDOW_MS = 5_000L
+        const val RELEASE_MS = 400L
         const val GAP_MS = 350L
+
+        /** How far a held hand may drift, in palms. */
+        const val STILL_RADIUS = 0.5f
     }
 }

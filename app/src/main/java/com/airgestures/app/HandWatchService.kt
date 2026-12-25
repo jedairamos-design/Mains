@@ -39,14 +39,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-/** What the service is doing right now, for the screen to draw. */
+/** What the service is doing right now. The hand itself changes every frame, so it is kept apart. */
 data class WatchState(
     val running: Boolean = false,
-    /** The hand in the latest frame, if there is one. */
-    val hand: Hand? = null,
     val ready: Boolean = false,
     /** Set for a moment after a gesture triggers. */
-    val triggered: Pose? = null,
+    val triggered: Gesture? = null,
     val message: String? = null,
     val error: String? = null,
 )
@@ -66,8 +64,10 @@ class HandWatchService : LifecycleService() {
     /** Owns the model, which is not thread-safe. */
     private lateinit var worker: ExecutorService
     private var landmarker: HandLandmarker? = null
-    private var lastFrameAt = 0L
     private var lastHandAt = 0L
+
+    /** Until when the last triggered gesture stays on the app's own screen. */
+    @Volatile private var messageUntil = 0L
 
     private var camera: ProcessCameraProvider? = null
     private var analysis: ImageAnalysis? = null
@@ -182,19 +182,33 @@ class HandWatchService : LifecycleService() {
         analysis = null
         if (watching) worker.execute { engine.reset() }
         pill.hide()
-        mutableState.update { it.copy(hand = null, ready = false) }
+        mutableHand.value = null
+        mutableState.update { it.copy(ready = false) }
     }
 
     private fun onFrame(frame: ImageProxy) = frame.use {
         val model = landmarker ?: return@use
         val now = SystemClock.elapsedRealtime()
-        // With no hand around, a few looks per second are enough and far easier on the battery.
-        val interval = if (now - lastHandAt < 2_000) ACTIVE_INTERVAL_MS else RESTING_INTERVAL_MS
-        if (now - lastFrameAt < interval) return@use
-        lastFrameAt = now
+        try {
+            val hand = findHand(model, frame, now)
+            if (hand != null) lastHandAt = now
+            handleHand(now, hand)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Skipped a frame", e)
+        }
+        // CameraX converts and rotates each frame before handing it over, wanted or not. Holding on
+        // to this one until the next is due makes it drop the frames in between unconverted.
+        val interval = when {
+            engine.phase == GestureEngine.Phase.READY && now - lastHandAt < 1_000 -> READY_INTERVAL_MS
+            now - lastHandAt < 2_000 -> ACTIVE_INTERVAL_MS
+            else -> RESTING_INTERVAL_MS
+        }
+        val spare = interval - (SystemClock.elapsedRealtime() - now)
+        if (spare > 0) SystemClock.sleep(spare)
+    }
 
-        val hand = try {
-            val image = BitmapImageBuilder(frame.toBitmap()).build()
+    private fun findHand(model: HandLandmarker, frame: ImageProxy, now: Long): Hand? =
+        BitmapImageBuilder(frame.toBitmap()).build().use { image ->
             val aspect = image.width.toFloat() / image.height
             model.detectForVideo(image, now).landmarks().firstOrNull()?.let { points ->
                 Hand(FloatArray(42) { i ->
@@ -202,31 +216,25 @@ class HandWatchService : LifecycleService() {
                     if (i % 2 == 0) point.x() * aspect else point.y()
                 })
             }
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "Skipped a frame", e)
-            return@use
         }
-        if (hand != null) lastHandAt = now
-        handleHand(now, hand)
-    }
 
     private fun handleHand(now: Long, hand: Hand?) {
         val settings = store.settings.value
         engine.requirePalm = settings.requirePalm
-        engine.enabled = settings.actions.filterValues { it != Action.Nothing }.keys
+        engine.enabled = settings.enabled
+        engine.keepsReady = settings.keepsReady
 
-        val event = engine.onFrame(now, hand?.pose())
+        val event = engine.onFrame(now, hand)
         val ready = engine.phase == GestureEngine.Phase.READY
         mutableState.update {
-            if (!it.running) return@update it // Stopped while this frame was being read.
-            val clear = engine.phase != GestureEngine.Phase.RELEASE
+            val clear = now > messageUntil
             it.copy(
-                hand = hand,
-                ready = ready,
+                ready = ready && it.running, // It may have been stopped while this frame was being read.
                 triggered = if (clear) null else it.triggered,
                 message = if (clear) null else it.message,
             )
         }
+        mutableHand.value = if (state.value.running) hand else null
 
         when (event) {
             GestureEngine.Event.Ready -> {
@@ -236,17 +244,19 @@ class HandWatchService : LifecycleService() {
             }
             is GestureEngine.Event.Triggered -> {
                 buzz(60)
-                mainExecutor.execute { if (watching) trigger(event.pose, settings.actions.getValue(event.pose)) }
+                mainExecutor.execute { if (watching) trigger(event.gesture, settings) }
             }
             null -> Unit
         }
     }
 
-    private fun trigger(pose: Pose, action: Action) {
-        val message = actions.run(action)
-        Log.i(TAG, "${pose.title}: $message")
-        mutableState.update { it.copy(triggered = pose, message = message) }
-        pill.show(message, 1_500)
+    private fun trigger(gesture: Gesture, settings: Settings) {
+        val message = actions.run(settings.actions.getValue(gesture))
+        Log.i(TAG, "${gesture.title}: $message")
+        messageUntil = SystemClock.elapsedRealtime() + MESSAGE_MS
+        mutableState.update { it.copy(triggered = gesture, message = message) }
+        // The label staying up means the phone is still ready for the next gesture.
+        pill.show(message, if (gesture in settings.keepsReady) GestureEngine.READY_WINDOW_MS else MESSAGE_MS)
     }
 
     private fun createLandmarker(): HandLandmarker = HandLandmarker.createFromOptions(
@@ -306,11 +316,19 @@ class HandWatchService : LifecycleService() {
         private const val CHANNEL = "watching"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
+        private const val MESSAGE_MS = 1_500L
+
+        /** Time between looks: quick enough to follow a sweep, a visible hand, and an empty room. */
+        private const val READY_INTERVAL_MS = 30L
         private const val ACTIVE_INTERVAL_MS = 60L
         private const val RESTING_INTERVAL_MS = 200L
 
         private val mutableState = MutableStateFlow(WatchState())
         val state: StateFlow<WatchState> = mutableState.asStateFlow()
+
+        private val mutableHand = MutableStateFlow<Hand?>(null)
+        /** The hand in the latest frame, if there is one. */
+        val hand: StateFlow<Hand?> = mutableHand.asStateFlow()
 
         /**
          * Call only while the app is on screen: Android refuses background camera starts. A plain

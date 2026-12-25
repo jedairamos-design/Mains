@@ -8,33 +8,53 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** What a gesture does. [id] is what gets stored. */
-sealed class Action(val id: String) {
-    data object Nothing : Action("none")
-    data object PlayPause : Action("media:play_pause")
-    data object NextTrack : Action("media:next")
-    data class OpenApp(val packageName: String) : Action("app:$packageName")
+sealed interface Action {
+    val id: String
+
+    data object Nothing : Action { override val id = "none" }
+    data class OpenApp(val packageName: String) : Action { override val id = "app:$packageName" }
 
     companion object {
-        fun parse(id: String): Action = when {
-            id == PlayPause.id -> PlayPause
-            id == NextTrack.id -> NextTrack
-            id.startsWith("app:") -> OpenApp(id.removePrefix("app:"))
-            else -> Nothing
-        }
+        fun parse(id: String): Action =
+            if (id.startsWith("app:")) OpenApp(id.removePrefix("app:"))
+            else Command.entries.find { it.id == id } ?: Nothing
     }
 }
 
+enum class Command(override val id: String, val label: String) : Action {
+    HOME("nav:home", "Home"),
+    BACK("nav:back", "Back"),
+    RECENTS("nav:recents", "Recent apps"),
+    NOTIFICATIONS("nav:notifications", "Notifications"),
+    NEXT_PAGE("nav:next_page", "Next page"),
+    PREVIOUS_PAGE("nav:previous_page", "Previous page"),
+    SCROLL_DOWN("nav:scroll_down", "Scroll down"),
+    SCROLL_UP("nav:scroll_up", "Scroll up"),
+    PLAY_PAUSE("media:play_pause", "Play or pause"),
+    NEXT_TRACK("media:next", "Next track"),
+    PREVIOUS_TRACK("media:previous", "Previous track");
+
+    /** Whether it goes through [NavigationService]. */
+    val isNavigation get() = id.startsWith("nav:")
+}
+
 data class Settings(
-    val actions: Map<Pose, Action>,
+    val actions: Map<Gesture, Action>,
     val requirePalm: Boolean,
-)
+) {
+    val enabled = actions.filterValues { it != Action.Nothing }.keys
+
+    /** Opening an app is a destination. After anything else you probably have more to do. */
+    val keepsReady = actions.filterValues { it is Command }.keys
+    val needsNavigation = actions.values.any { it is Command && it.isNavigation }
+}
 
 /** One instance for the whole process, so the screen and the service always agree. */
 class SettingsStore private constructor(private val prefs: SharedPreferences) {
     private val state = MutableStateFlow(read())
     val settings: StateFlow<Settings> = state.asStateFlow()
 
-    fun setAction(pose: Pose, action: Action) = save { putString(pose.name, action.id) }
+    fun setAction(gesture: Gesture, action: Action) = save { putString(gesture.name, action.id) }
     fun setRequirePalm(value: Boolean) = save { putBoolean(REQUIRE_PALM, value) }
 
     private fun save(change: SharedPreferences.Editor.() -> Unit) {
@@ -43,9 +63,8 @@ class SettingsStore private constructor(private val prefs: SharedPreferences) {
     }
 
     private fun read() = Settings(
-        actions = Pose.triggers.associateWith { pose ->
-            val default = if (pose == Pose.PINCH) Action.OpenApp(YOUTUBE) else Action.Nothing
-            Action.parse(prefs.getString(pose.name, null) ?: default.id)
+        actions = Gesture.entries.associateWith { gesture ->
+            prefs.getString(gesture.name, null)?.let(Action::parse) ?: DEFAULTS[gesture] ?: Action.Nothing
         },
         requirePalm = prefs.getBoolean(REQUIRE_PALM, true),
     )
@@ -53,6 +72,17 @@ class SettingsStore private constructor(private val prefs: SharedPreferences) {
     companion object {
         const val YOUTUBE = "com.google.android.youtube"
         private const val REQUIRE_PALM = "require_palm"
+
+        private val DEFAULTS = mapOf(
+            Gesture.SWEEP_RIGHT to Command.NEXT_PAGE,
+            Gesture.SWEEP_LEFT to Command.PREVIOUS_PAGE,
+            Gesture.SWEEP_UP to Command.SCROLL_DOWN,
+            Gesture.SWEEP_DOWN to Command.SCROLL_UP,
+            Gesture.FIST to Command.HOME,
+            Gesture.THUMBS_UP to Command.BACK,
+            Gesture.PEACE to Command.RECENTS,
+            Gesture.PINCH to Action.OpenApp(YOUTUBE),
+        )
 
         @Volatile private var instance: SettingsStore? = null
 

@@ -3,17 +3,25 @@ package com.airgestures.app
 import kotlin.math.hypot
 import kotlin.math.max
 
-/** The hand shapes the app understands. [OPEN_PALM] wakes it up; the rest can trigger an action. */
-enum class Pose(val title: String, val howTo: String) {
-    OPEN_PALM("Open palm", "Hand up, fingers spread, facing the camera"),
-    PINCH("Pinch", "Touch thumb and index finger, keep the other fingers up"),
-    PEACE("Peace sign", "Index and middle fingers out, the rest folded"),
-    POINT("Point", "Index finger out, the rest folded"),
-    THUMBS_UP("Thumbs up", "Closed hand, thumb pointing up"),
-    FIST("Fist", "Closed hand, thumb tucked in");
+/** The hand shapes the app understands. [OPEN_PALM] wakes it up, the rest are used by [Gesture]. */
+enum class Pose { OPEN_PALM, PINCH, PEACE, POINT, THUMBS_UP, FIST }
+
+/** Everything that can have an action. Names are storage keys, so do not rename them. */
+enum class Gesture(val title: String, val howTo: String, val pose: Pose, val isSweep: Boolean = false) {
+    SWEEP_RIGHT("Sweep right", "Point one finger and sweep it from left to right", Pose.POINT, true),
+    SWEEP_LEFT("Sweep left", "Point one finger and sweep it from right to left", Pose.POINT, true),
+    SWEEP_UP("Sweep up", "Point one finger and sweep it upwards", Pose.POINT, true),
+    SWEEP_DOWN("Sweep down", "Point one finger and sweep it downwards", Pose.POINT, true),
+    FIST("Fist", "Close your open hand, thumb tucked in", Pose.FIST),
+    THUMBS_UP("Thumbs up", "Closed hand, thumb pointing up", Pose.THUMBS_UP),
+    PEACE("Peace sign", "Index and middle fingers out, the rest folded", Pose.PEACE),
+    PINCH("Pinch", "Touch thumb and index finger, keep the other fingers up", Pose.PINCH),
+    POINT("Point", "Index finger out, held still", Pose.POINT);
 
     companion object {
-        val triggers = entries - OPEN_PALM
+        val sweeps = entries.filter { it.isSweep }
+        val held = entries - sweeps.toSet()
+        fun of(pose: Pose) = held.find { it.pose == pose }
     }
 }
 
@@ -35,12 +43,31 @@ class Hand(val xy: FloatArray) {
     /** How far a fingertip is from the wrist compared with its knuckle: about 0.8 folded, 1.9 straight. */
     private fun reach(knuckle: Int) = dist(knuckle + 3, WRIST) / max(dist(knuckle, WRIST), 1e-6f)
 
+    /** The fingertip a sweep follows. */
+    val tipX get() = x(INDEX_TIP)
+    val tipY get() = y(INDEX_TIP)
+
+    /** A point that stays put while the fingers move, for telling whether the hand is still. */
+    val centreX get() = x(MIDDLE)
+    val centreY get() = y(MIDDLE)
+
+    /**
+     * Whether the index finger stands out from the others. Looser than [Pose.POINT], because a
+     * moving finger blurs and reads as shorter.
+     */
+    val pointing: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+        val index = reach(INDEX)
+        palm >= MIN_PALM && index > 1.3f && index - maxOf(reach(MIDDLE), reach(RING), reach(LITTLE)) > 0.35f
+    }
+
     /**
      * Names the pose, or null if it is none of them. The thresholds were measured on about 500
      * labelled photos at two distances, which PoseTest replays. They use image-plane distances only: the model's
      * depth estimate puts the fingertips of a real pinch as far apart as those of a loose hand.
      */
-    fun pose(): Pose? {
+    val pose: Pose? by lazy(LazyThreadSafetyMode.NONE) { findPose() }
+
+    private fun findPose(): Pose? {
         if (palm < MIN_PALM) return null
         val pinchGap = dist(THUMB_TIP, INDEX_TIP) / palm
         val index = reach(INDEX)

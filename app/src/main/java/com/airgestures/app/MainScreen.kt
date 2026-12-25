@@ -42,6 +42,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -68,19 +70,35 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Something the user still has to allow, with the reason to show them. */
+enum class Missing(val text: String, val button: String, val canBeRestricted: Boolean) {
+    CAMERA(
+        "The app needs the camera to see your hand. Allow it under Permissions.",
+        "Open settings", canBeRestricted = false,
+    ),
+    ACCESSIBILITY(
+        "To press Home and Back, scroll, and open apps for you, Air Gestures has to be turned on under " +
+            "Accessibility. It cannot read your screen.",
+        "Open Accessibility", canBeRestricted = true,
+    ),
+    OVERLAY(
+        "Android only lets this app open other apps in the background if you allow “Display over other apps”.",
+        "Allow", canBeRestricted = true,
+    ),
+}
+
 @Composable
 fun MainScreen(
     watch: WatchState,
+    hand: State<Hand?>,
     settings: Settings,
-    canOpenApps: Boolean,
-    cameraDenied: Boolean,
+    missing: Missing?,
     onToggle: () -> Unit,
-    onAllowOpenApps: () -> Unit,
-    onAllowCamera: () -> Unit,
-    onSetAction: (Pose, Action) -> Unit,
+    onAllow: (Missing) -> Unit,
+    onSetAction: (Gesture, Action) -> Unit,
     onSetRequirePalm: (Boolean) -> Unit,
 ) {
-    var editing by rememberSaveable { mutableStateOf<Pose?>(null) }
+    var editing by rememberSaveable { mutableStateOf<Gesture?>(null) }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -94,30 +112,21 @@ fun MainScreen(
                     style = MaterialTheme.typography.headlineMedium,
                 )
                 Spacer(Modifier.height(16.dp))
-                Stage(watch, settings.requirePalm, Modifier.padding(horizontal = 16.dp))
+                Stage(watch, hand, settings.requirePalm, Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(16.dp))
                 ToggleButton(watch.running, onToggle, Modifier.padding(horizontal = 16.dp))
 
-                if (cameraDenied) {
-                    Notice(
-                        "The app needs the camera to see your hand. Allow it under Permissions.",
-                        "Open settings", onAllowCamera,
-                    )
-                } else if (!canOpenApps) {
-                    Notice(
-                        "Android only lets this app open other apps in the background if you allow " +
-                            "“Display over other apps”." + restrictedHint(),
-                        "Allow", onAllowOpenApps,
-                    )
-                }
+                if (missing != null) Notice(missing) { onAllow(missing) }
 
-                Text(
-                    "Gestures",
-                    Modifier.padding(start = 24.dp, top = 32.dp, bottom = 8.dp).semantics { heading() },
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                for (pose in Pose.triggers) {
-                    GestureRow(pose, settings.actions.getValue(pose)) { editing = pose }
+                for ((title, gestures) in listOf("Sweep a pointed finger" to Gesture.sweeps, "Hold a gesture" to Gesture.held)) {
+                    Text(
+                        title,
+                        Modifier.padding(start = 24.dp, top = 32.dp, bottom = 8.dp).semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    for (gesture in gestures) {
+                        GestureRow(gesture, settings.actions.getValue(gesture)) { editing = gesture }
+                    }
                 }
                 Spacer(Modifier.height(24.dp))
                 PalmFirstRow(settings.requirePalm, onSetRequirePalm)
@@ -125,31 +134,34 @@ fun MainScreen(
         }
     }
 
-    editing?.let { pose ->
+    editing?.let { gesture ->
         ActionSheet(
-            pose = pose,
-            current = settings.actions.getValue(pose),
-            onPick = { onSetAction(pose, it); editing = null },
+            gesture = gesture,
+            current = settings.actions.getValue(gesture),
+            onPick = { onSetAction(gesture, it); editing = null },
             onDismiss = { editing = null },
         )
     }
 }
 
-/** Android 15 and up grey out the setting for apps that did not come from a store. */
-private fun restrictedHint() = if (Build.VERSION.SDK_INT < 35) "" else
-    " If it is greyed out, open App info for Air Gestures, tap the ⋮ menu and choose " +
+/** Android greys these settings out for apps that did not come from a store: 13 and up, or 15 for overlays. */
+private fun Missing.restrictedHint(): String {
+    val since = if (this == Missing.OVERLAY) 35 else 33
+    if (!canBeRestricted || Build.VERSION.SDK_INT < since) return ""
+    return " If it is greyed out, open App info for Air Gestures, tap the ⋮ menu and choose " +
         "“Allow restricted settings”."
+}
 
 /** Shows what the app sees: your hand as a drawing, never the camera picture. */
 @Composable
-private fun Stage(watch: WatchState, requirePalm: Boolean, modifier: Modifier) {
+private fun Stage(watch: WatchState, hand: State<Hand?>, requirePalm: Boolean, modifier: Modifier) {
     val active = watch.ready || watch.triggered != null
     val lineColor by animateColorAsState(if (active) Signal else Color.White, label = "hand")
     val (title, detail) = when {
         watch.error != null -> "Stopped" to watch.error
         !watch.running -> "Camera is off" to "Start to control your phone by hand"
         watch.triggered != null -> watch.triggered.title to watch.message.orEmpty()
-        watch.ready || !requirePalm -> "Ready" to "Make a gesture and hold it"
+        watch.ready || !requirePalm -> "Ready" to "Hold a gesture or sweep a finger"
         else -> "Show an open palm" to "Hold it up to the front camera"
     }
     Column(
@@ -161,12 +173,14 @@ private fun Stage(watch: WatchState, requirePalm: Boolean, modifier: Modifier) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-            val hand = watch.hand
-            if (hand != null) {
+            val seesHand by remember { derivedStateOf { hand.value != null } }
+            if (seesHand) {
+                // Reading the hand only while drawing means a new frame redraws this and nothing else.
                 Canvas(Modifier.fillMaxSize()) {
+                    val now = hand.value ?: return@Canvas
                     // Mirrored, so it moves the way a reflection would. The frame is centred on x.
                     val centre = FRAME_ASPECT / 2
-                    drawHand(hand, lineColor, 5.dp.toPx()) { x, y ->
+                    drawHand(now, lineColor, 5.dp.toPx()) { x, y ->
                         Offset(size.width / 2 - (x - centre) * size.height, y * size.height)
                     }
                 }
@@ -205,28 +219,28 @@ private fun ToggleButton(running: Boolean, onClick: () -> Unit, modifier: Modifi
 private fun outline() = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
 
 @Composable
-private fun Notice(text: String, button: String, onClick: () -> Unit) {
+private fun Notice(missing: Missing, onClick: () -> Unit) {
     Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp)) {
-        Text(text, style = MaterialTheme.typography.bodyLarge)
+        Text(missing.text + missing.restrictedHint(), style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick, Modifier.heightIn(min = 48.dp), border = outline()) {
-            Text(button, color = MaterialTheme.colorScheme.onSurface)
+            Text(missing.button, color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
 
 @Composable
-private fun GestureRow(pose: Pose, action: Action, onClick: () -> Unit) {
+private fun GestureRow(gesture: Gesture, action: Action, onClick: () -> Unit) {
     val set = action != Action.Nothing
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PoseIcon(pose, if (set) colors.onSurface else colors.outline, 44.dp)
+        GestureIcon(gesture, if (set) colors.onSurface else colors.outline, 44.dp)
         Spacer(Modifier.width(20.dp))
         Column {
-            Text(pose.title, style = MaterialTheme.typography.titleMedium)
+            Text(gesture.title, style = MaterialTheme.typography.titleMedium)
             Text(actionLabel(action), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
     }
@@ -237,8 +251,7 @@ private fun actionLabel(action: Action): String {
     val context = LocalContext.current
     return when (action) {
         Action.Nothing -> "Not set"
-        Action.PlayPause -> "Play or pause"
-        Action.NextTrack -> "Next track"
+        is Command -> action.label
         is Action.OpenApp -> remember(action) {
             val name = context.packageManager.appLabel(action.packageName)
             when {
@@ -286,7 +299,7 @@ private fun installedApps(context: Context): List<InstalledApp> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ActionSheet(pose: Pose, current: Action, onPick: (Action) -> Unit, onDismiss: () -> Unit) {
+private fun ActionSheet(gesture: Gesture, current: Action, onPick: (Action) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val apps by produceState(emptyList<InstalledApp>()) {
         value = withContext(Dispatchers.IO) { installedApps(context) }
@@ -299,11 +312,11 @@ private fun ActionSheet(pose: Pose, current: Action, onPick: (Action) -> Unit, o
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    PoseIcon(pose, MaterialTheme.colorScheme.onSurface, 72.dp)
+                    GestureIcon(gesture, MaterialTheme.colorScheme.onSurface, 72.dp)
                     Column {
-                        Text(pose.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                        Text(gesture.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         Text(
-                            pose.howTo,
+                            gesture.howTo,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -311,15 +324,11 @@ private fun ActionSheet(pose: Pose, current: Action, onPick: (Action) -> Unit, o
                 }
             }
             item { Choice("Nothing", current == Action.Nothing) { onPick(Action.Nothing) } }
-            item { Choice("Play or pause", current == Action.PlayPause) { onPick(Action.PlayPause) } }
-            item { Choice("Next track", current == Action.NextTrack) { onPick(Action.NextTrack) } }
-            item {
-                Text(
-                    "Open an app",
-                    Modifier.padding(start = 24.dp, top = 24.dp, bottom = 8.dp).semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium,
-                )
+            for ((title, commands) in Command.entries.groupBy { if (it.isNavigation) "Move around" else "Media" }) {
+                item { SheetHeading(title) }
+                items(commands) { Choice(it.label, current == it) { onPick(it) } }
             }
+            item { SheetHeading("Open an app") }
             items(apps, key = { it.packageName }) { app ->
                 val action = Action.OpenApp(app.packageName)
                 Choice(app.label, current == action, icon = app.packageName) { onPick(action) }
@@ -327,6 +336,13 @@ private fun ActionSheet(pose: Pose, current: Action, onPick: (Action) -> Unit, o
         }
     }
 }
+
+@Composable
+private fun SheetHeading(text: String) = Text(
+    text,
+    Modifier.padding(start = 24.dp, top = 24.dp, bottom = 8.dp).semantics { heading() },
+    style = MaterialTheme.typography.titleMedium,
+)
 
 @Composable
 private fun Choice(label: String, selected: Boolean, icon: String? = null, onClick: () -> Unit) {

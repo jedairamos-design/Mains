@@ -37,14 +37,45 @@ private fun DrawScope.drawSolidHand(hand: Hand, color: Color, fingerWidth: Float
 
 private val PALM = intArrayOf(0, 1, 2, 5, 9, 13, 17)
 
-/** A gesture's icon: a real hand making it, as the camera saw it. */
+/** A pose as an icon: a real hand making it, as the camera saw it. */
 @Composable
 fun PoseIcon(pose: Pose, color: Color, size: Dp, modifier: Modifier = Modifier) {
-    val hand = PoseShapes.getValue(pose)
+    Canvas(modifier.size(size)) { drawPose(pose, color, this.size.minDimension, Offset.Zero) }
+}
+
+/** A gesture as an icon. Sweeps get an arrow alongside a smaller hand. */
+@Composable
+fun GestureIcon(gesture: Gesture, color: Color, size: Dp, modifier: Modifier = Modifier) {
+    if (!gesture.isSweep) return PoseIcon(gesture.pose, color, size, modifier)
     Canvas(modifier.size(size)) {
-        val stroke = this.size.minDimension * 0.11f
-        val room = this.size.minDimension - stroke
-        drawSolidHand(hand, color, stroke) { x, y -> Offset(stroke / 2 + x * room, stroke / 2 + y * room) }
+        val side = this.size.minDimension
+        val upright = gesture == Gesture.SWEEP_UP || gesture == Gesture.SWEEP_DOWN
+        val hand = side * 0.7f
+        // The pointing hand is narrow, so it sits to the left of an upright arrow, or under a flat one.
+        drawPose(gesture.pose, color, hand, if (upright) Offset(-side * 0.1f, side * 0.15f) else Offset(side * 0.15f, side * 0.3f))
+        val (from, to) = when (gesture) {
+            Gesture.SWEEP_RIGHT -> Offset(0.1f, 0.12f) to Offset(0.9f, 0.12f)
+            Gesture.SWEEP_LEFT -> Offset(0.9f, 0.12f) to Offset(0.1f, 0.12f)
+            Gesture.SWEEP_UP -> Offset(0.82f, 0.9f) to Offset(0.82f, 0.1f)
+            else -> Offset(0.82f, 0.1f) to Offset(0.82f, 0.9f)
+        }
+        drawArrow(from * side, to * side, color, side * 0.07f)
+    }
+}
+
+private fun DrawScope.drawArrow(from: Offset, to: Offset, color: Color, width: Float) {
+    val along = (to - from) / (to - from).getDistance() * (width * 2.2f)
+    val across = Offset(-along.y, along.x)
+    drawLine(color, from, to, width, StrokeCap.Round)
+    drawLine(color, to, to - along + across, width, StrokeCap.Round)
+    drawLine(color, to, to - along - across, width, StrokeCap.Round)
+}
+
+private fun DrawScope.drawPose(pose: Pose, color: Color, side: Float, at: Offset) {
+    val stroke = side * 0.11f
+    val room = side - stroke
+    drawSolidHand(PoseShapes.getValue(pose), color, stroke) { x, y ->
+        at + Offset(stroke / 2 + x * room, stroke / 2 + y * room)
     }
 }
 
