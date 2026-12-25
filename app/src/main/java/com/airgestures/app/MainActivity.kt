@@ -49,6 +49,8 @@ class MainActivity : ComponentActivity() {
                     onAllow = ::allow,
                     onSetAction = store::setAction,
                     onSetRequirePalm = store::setRequirePalm,
+                    onSetPointer = store::setPointer,
+                    onSetTapByHolding = store::setTapByHolding,
                 )
             }
         }

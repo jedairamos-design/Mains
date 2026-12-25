@@ -1,7 +1,7 @@
 # Air Gestures
 
-An Android app that watches the front camera and lets you use your phone by hand: go home, go back,
-switch apps, scroll, turn pages, open an app. It keeps working while other apps are open.
+An Android app that watches the front camera and lets you use your phone by hand: point at the
+screen and tap, go home, go back, switch apps, scroll, turn pages, open an app. It keeps working while other apps are open.
 
 ## Using it
 
@@ -15,23 +15,35 @@ switch apps, scroll, turn pages, open an app. It keeps working while other apps 
 
 | Gesture | What it does at first |
 |---|---|
-| Point one finger, sweep right / left | Next page / previous page |
-| Point one finger, sweep up / down | Scroll down / scroll up |
+| Point one finger | Moves a circle around the screen |
+| Dip that finger quickly, or touch it with your thumb | Taps where the circle is |
+| Open hand, sweep right / left | Next page / previous page |
+| Open hand, sweep up / down | Scroll down / scroll up |
 | Fist | Home |
 | Thumbs up | Back |
 | Peace sign | Recent apps |
 | Pinch, other fingers up | Open YouTube |
-| Point, held still | Nothing |
 
-Tap a gesture in the app to change it. Other choices are notifications, play or pause, next track,
+Tap a gesture in the app to change what it does. Other choices are notifications, play or pause, next track,
 previous track, and any app on the phone. Turn off **Open palm first** to skip step 3, at the cost of
 more accidental triggers.
 
+Pointing well:
+
+- The circle works like a mouse. It starts in the middle and moves as far as your finger moves, so about
+  12 cm takes it from one side to the other. If you run out of room, fold your finger, move your hand
+  back and point again: the circle waits where it was.
+- To tap, keep the circle still for a moment, then dip your fingertip and bring it straight back. The tap
+  lands where the circle was before the dip.
+- If tapping is hard, turn on **Hold still to tap**.
+- With **Pointer** off, a pointed finger sweeps, just like an open hand.
+
 Sweeping well:
 
-- Rest the finger for a moment, then sweep it about the width of your hand and a half, quickly.
-- Your hand travelling back is ignored for 2 seconds. To sweep the other way sooner, fold the finger first.
-- A fist only means Home if your hand was open or out of view just before, because hands relax into fists.
+- Pause for a moment, then sweep your open hand a bit more than its own width, quickly.
+- Your hand travelling back is ignored for 2 seconds, or until it has left the picture.
+- A fist only means Home if you held your hand open, or had it out of view, just before. Hands relax
+  into fists.
 
 On Xiaomi, Oppo, Vivo and Huawei phones, also allow pop-ups while running in the background, and exempt
 the app from battery optimisation, or the system may block or stop it.
@@ -46,6 +58,7 @@ the app from battery optimisation, or the system may block or stop it.
 - Next and previous page swipe across the middle of the screen, so they work where a finger swipe there
   would.
 - It needs light. In a dark room the camera cannot see your hand.
+- It sees hands up to about a metre away.
 
 ## Privacy
 
@@ -66,12 +79,14 @@ Open the folder in Android Studio, or with the Android SDK installed:
 |---|---|
 | `HandWatchService` | Foreground service that owns the camera and the MediaPipe hand model |
 | `Pose` | Names a hand shape from its 21 points |
-| `SweepDetector` | Spots a pointed finger sweeping, and ignores the way back |
+| `SweepDetector` | Spots a hand sweeping, even when blur hides it halfway, and ignores the way back |
+| `Pointer` | Turns a pointed finger into a place on the screen, and spots taps |
+| `PointerOverlay` | The circle shown over everything |
 | `GestureEngine` | Decides if you meant it: palm first, hold still, let go before repeating |
 | `ActionRunner` | Carries out the action |
-| `NavigationService` | Accessibility service that presses Home, Back and Recents and swipes the screen |
+| `NavigationService` | Accessibility service that presses Home, Back and Recents and taps and swipes the screen |
 | `StatusPill` | The small label shown over other apps |
 
 The pose thresholds were measured on about 500 labelled photos. `PoseTest` replays their hand points, so
-a change that makes fists look like pinches fails the build. `SweepDetectorTest` does the same with 2,000
-shaky, randomly timed sweeps.
+a change that makes fists look like pinches fails the build. `SweepDetectorTest` and `PointerTest` replay
+moving hands as the model reads them from blurred frames, including the ones where it loses the hand.

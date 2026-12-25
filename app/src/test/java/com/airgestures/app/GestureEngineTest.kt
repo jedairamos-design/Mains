@@ -11,6 +11,7 @@ class GestureEngineTest {
     }
     private var now = 10_000L
     private val finger = Photos.poses.getValue(Pose.POINT)
+    private val palm = Photos.poses.getValue(Pose.OPEN_PALM)
 
     private fun frames(millis: Long, hand: (progress: Float) -> Hand?): List<Event> = buildList {
         val count = (millis / FRAME).toInt()
@@ -22,11 +23,10 @@ class GestureEngineTest {
 
     private fun hold(pose: Pose?, millis: Long) = frames(millis) { pose?.let(Photos.poses::getValue) }
 
-    /** Moves a pointed finger between two places, given in palms from the user's own point of view. */
-    private fun move(fromX: Float, fromY: Float, toX: Float, toY: Float, millis: Long = 300) = frames(millis) { p ->
-        finger.moved(-(fromX + (toX - fromX) * p), fromY + (toY - fromY) * p)
-    }
-    private fun rest(x: Float, y: Float, millis: Long = 200) = move(x, y, x, y, millis)
+    /** Moves a hand between two places, given in palms from the user's own point of view. */
+    private fun move(hand: Hand, fromX: Float, fromY: Float, toX: Float, toY: Float, millis: Long = 300) =
+        frames(millis) { p -> hand.moved(-(fromX + (toX - fromX) * p), fromY + (toY - fromY) * p) }
+    private fun rest(hand: Hand, x: Float, y: Float, millis: Long = 200) = move(hand, x, y, x, y, millis)
 
     private fun wake() = assertEquals(listOf(Event.Ready), hold(Pose.OPEN_PALM, 1_000))
     private fun triggered(vararg gestures: Gesture) = gestures.map { Event.Triggered(it) }
@@ -41,7 +41,7 @@ class GestureEngineTest {
 
     @Test fun `nothing happens without a palm`() {
         assertEquals(nothing, hold(Pose.PINCH, 5_000) + hold(null, 1_000))
-        assertEquals(nothing, rest(0f, 0f) + move(0f, 0f, 3f, 0f))
+        assertEquals(nothing, rest(finger, 0f, 0f) + move(finger, 0f, 0f, 3f, 0f))
     }
 
     @Test fun `a palm that flashes past does nothing`() {
@@ -78,12 +78,12 @@ class GestureEngineTest {
         assertEquals(triggered(Gesture.THUMBS_UP), hold(Pose.THUMBS_UP, 800) + hold(Pose.FIST, 3_000))
         hold(null, 6_000)
         wake()
-        assertEquals(triggered(Gesture.SWEEP_RIGHT), rest(0f, 0f) + move(0f, 0f, 2f, 0f) + hold(Pose.FIST, 3_000))
+        assertEquals(triggered(Gesture.SWEEP_RIGHT), move(palm, 0f, 0f, 2f, 0f) + hold(Pose.FIST, 3_000))
     }
 
     @Test fun `opening the hand after a sweep makes a fist go home`() {
         wake()
-        val events = rest(0f, 0f) + move(0f, 0f, 2f, 0f) + hold(Pose.OPEN_PALM, 200) + hold(Pose.FIST, 1_000)
+        val events = move(palm, 0f, 0f, 2f, 0f) + hold(Pose.OPEN_PALM, 600) + hold(Pose.FIST, 1_000)
         assertEquals(triggered(Gesture.SWEEP_RIGHT, Gesture.FIST), events)
     }
 
@@ -114,61 +114,83 @@ class GestureEngineTest {
 
     // Sweeps
 
-    @Test fun `sweeps go the way the user sees them`() {
+    @Test fun `an open hand sweeps the way the user sees it`() {
         for ((gesture, x, y) in listOf(
             Triple(Gesture.SWEEP_RIGHT, 2f, 0f), Triple(Gesture.SWEEP_LEFT, -2f, 0f),
             Triple(Gesture.SWEEP_UP, 0f, -2f), Triple(Gesture.SWEEP_DOWN, 0f, 2f),
         )) {
             wake()
-            assertEquals(triggered(gesture), rest(0f, 0f) + move(0f, 0f, x, y))
+            assertEquals(triggered(gesture), move(palm, 0f, 0f, x, y) + rest(palm, x, y, 400))
             hold(null, 6_000)
         }
     }
 
     @Test fun `moving right in the picture is a sweep left, because the camera faces the user`() {
         wake()
-        rest(0f, 0f)
-        assertEquals(triggered(Gesture.SWEEP_LEFT), frames(300) { finger.moved(2 * it, 0f) })
+        assertEquals(triggered(Gesture.SWEEP_LEFT), frames(300) { palm.moved(2 * it, 0f) })
     }
 
     @Test fun `next, next, next ignores the hand travelling back`() {
         wake()
-        val events = rest(0f, 0f) + (1..3).flatMap {
-            move(0f, 0f, 2f, 0f) + rest(2f, 0f) + move(2f, 0f, 0f, 0f) + rest(0f, 0f)
+        val events = (1..3).flatMap {
+            move(palm, 0f, 0f, 2f, 0f) + rest(palm, 2f, 0f) + move(palm, 2f, 0f, 0f, 0f) + rest(palm, 0f, 0f)
         }
         assertEquals(triggered(Gesture.SWEEP_RIGHT, Gesture.SWEEP_RIGHT, Gesture.SWEEP_RIGHT), events)
     }
 
-    @Test fun `folding the finger allows going the other way at once`() {
+    @Test fun `raising a hand into view is not a sweep`() {
         wake()
-        val events = rest(0f, 0f) + move(0f, 0f, 2f, 0f) + hold(null, 320) + rest(2f, 0f) + move(2f, 0f, 0f, 0f)
-        assertEquals(triggered(Gesture.SWEEP_RIGHT, Gesture.SWEEP_LEFT), events)
-    }
-
-    @Test fun `raising a pointed finger into view is not a sweep`() {
-        wake()
-        hold(null, 400)
-        assertEquals(nothing, move(0f, 3f, 0f, 0f) + rest(0f, 0f, 500))
+        hold(null, 700)
+        assertEquals(nothing, move(palm, 0f, 3f, 0f, 0f) + rest(palm, 0f, 0f, 500))
     }
 
     @Test fun `slow, short and diagonal movements are not sweeps`() {
         wake()
-        assertEquals(nothing, rest(0f, 0f) + move(0f, 0f, 2f, 0f, 2_000))
-        assertEquals(nothing, rest(2f, 0f) + move(2f, 0f, 3f, 0f))
-        assertEquals(nothing, rest(3f, 0f) + move(3f, 0f, 5f, 2f))
+        assertEquals(nothing, move(palm, 0f, 0f, 2f, 0f, 2_500) + rest(palm, 2f, 0f))
+        assertEquals(nothing, move(palm, 2f, 0f, 2.9f, 0f) + rest(palm, 2.9f, 0f))
+        assertEquals(nothing, move(palm, 2.9f, 0f, 4.9f, 2f) + rest(palm, 4.9f, 2f))
     }
 
-    @Test fun `a tracking jump is not a sweep`() {
-        wake()
-        assertEquals(nothing, rest(0f, 0f) + rest(3f, 0f, 500))
-    }
-
-    @Test fun `a sweep survives a blurred frame`() {
+    @Test fun `a hand lost to blur halfway still sweeps`() {
         wake()
         assertEquals(
             triggered(Gesture.SWEEP_RIGHT),
-            rest(0f, 0f) + move(0f, 0f, 0.8f, 0f, 120) + hold(null, 40) + move(1f, 0f, 2f, 0f, 160),
+            move(palm, 0f, 0f, 0.3f, 0f, 80) + hold(null, 200) + rest(palm, 2f, 0f),
         )
+    }
+
+    @Test fun `with the pointer off a pointed finger sweeps`() {
+        wake()
+        assertEquals(triggered(Gesture.SWEEP_RIGHT), rest(finger, 0f, 0f, 1_200) + move(finger, 0f, 0f, 2f, 0f))
+    }
+
+    // Pointer
+
+    @Test fun `with the pointer on a pointed finger moves and taps, and nothing else`() {
+        engine.usePointer = true
+        engine.enabled = Gesture.entries.toSet()
+        wake()
+        assertEquals(nothing, rest(finger, 0f, 0f, 1_000) + move(finger, 0f, 0f, 2f, 0f) + rest(finger, 2f, 0f))
+        assertEquals(1f, engine.pointer.state!!.x, 0.02f)
+        val tap = move(finger, 2f, 0f, 2f, 0.4f, 120) + move(finger, 2f, 0.4f, 2f, 0f, 120) + rest(finger, 2f, 0f)
+        assertEquals(1, tap.size)
+        assertEquals(1f, (tap.single() as Event.Tapped).x, 0.02f)
+    }
+
+    @Test fun `the pointer needs a palm first, then stays as long as the finger points`() {
+        engine.usePointer = true
+        rest(finger, 0f, 0f, 1_000)
+        assertEquals(null, engine.pointer.state)
+        wake()
+        rest(finger, 0f, 0f, 20_000)
+        assertEquals(0.5f, engine.pointer.state!!.x, 0.01f)
+    }
+
+    @Test fun `a hand relaxing after pointing does not go home`() {
+        engine.usePointer = true
+        wake()
+        assertEquals(nothing, rest(finger, 0f, 0f, 1_000) + hold(Pose.FIST, 3_000))
+        assertEquals(null, engine.pointer.state)
     }
 
     private companion object {

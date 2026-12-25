@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Air Gestures</string>
-    <string name="navigation_description">Lets your hand gestures press Home, Back and Recent apps, and scroll or swipe the screen. It cannot read what is on your screen or what you type.</string>
+    <string name="navigation_description">Lets your hand gestures tap and swipe the screen and press Home, Back and Recent apps. It cannot read what is on your screen or what you type.</string>
 </resources>

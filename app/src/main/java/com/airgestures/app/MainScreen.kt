@@ -77,7 +77,7 @@ enum class Missing(val text: String, val button: String, val canBeRestricted: Bo
         "Open settings", canBeRestricted = false,
     ),
     ACCESSIBILITY(
-        "To press Home and Back, scroll, and open apps for you, Air Gestures has to be turned on under " +
+        "To move a pointer, tap, scroll, and press Home and Back for you, Air Gestures has to be turned on under " +
             "Accessibility. It cannot read your screen.",
         "Open Accessibility", canBeRestricted = true,
     ),
@@ -97,6 +97,8 @@ fun MainScreen(
     onAllow: (Missing) -> Unit,
     onSetAction: (Gesture, Action) -> Unit,
     onSetRequirePalm: (Boolean) -> Unit,
+    onSetPointer: (Boolean) -> Unit,
+    onSetTapByHolding: (Boolean) -> Unit,
 ) {
     var editing by rememberSaveable { mutableStateOf<Gesture?>(null) }
 
@@ -112,24 +114,43 @@ fun MainScreen(
                     style = MaterialTheme.typography.headlineMedium,
                 )
                 Spacer(Modifier.height(16.dp))
-                Stage(watch, hand, settings.requirePalm, Modifier.padding(horizontal = 16.dp))
+                Stage(watch, hand, settings, Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(16.dp))
                 ToggleButton(watch.running, onToggle, Modifier.padding(horizontal = 16.dp))
 
                 if (missing != null) Notice(missing) { onAllow(missing) }
 
-                for ((title, gestures) in listOf("Sweep a pointed finger" to Gesture.sweeps, "Hold a gesture" to Gesture.held)) {
-                    Text(
-                        title,
-                        Modifier.padding(start = 24.dp, top = 32.dp, bottom = 8.dp).semantics { heading() },
-                        style = MaterialTheme.typography.titleLarge,
+                SectionTitle("Point one finger")
+                SwitchRow(
+                    "Pointer",
+                    "Move a circle around the screen with your finger. To tap, dip your fingertip quickly " +
+                        "or touch it with your thumb.",
+                    settings.pointer, onSetPointer,
+                )
+                if (settings.pointer) {
+                    SwitchRow(
+                        "Hold still to tap",
+                        "Keep the circle in one place for a second and it taps by itself.",
+                        settings.tapByHolding, onSetTapByHolding,
                     )
+                }
+
+                // With the pointer on, a pointed finger is already taken.
+                val held = if (settings.pointer) Gesture.held - Gesture.POINT else Gesture.held
+                val sweepTitle = if (settings.pointer) "Sweep your open hand" else "Sweep your hand or finger"
+                for ((title, gestures) in listOf(sweepTitle to Gesture.sweeps, "Hold a gesture" to held)) {
+                    SectionTitle(title)
                     for (gesture in gestures) {
                         GestureRow(gesture, settings.actions.getValue(gesture)) { editing = gesture }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
-                PalmFirstRow(settings.requirePalm, onSetRequirePalm)
+                SwitchRow(
+                    "Open palm first",
+                    "Show your palm before a gesture, so everyday hand movements are ignored. " +
+                        "When off, holding a gesture is enough.",
+                    settings.requirePalm, onSetRequirePalm,
+                )
             }
         }
     }
@@ -144,6 +165,13 @@ fun MainScreen(
     }
 }
 
+@Composable
+private fun SectionTitle(text: String) = Text(
+    text,
+    Modifier.padding(start = 24.dp, end = 24.dp, top = 32.dp, bottom = 8.dp).semantics { heading() },
+    style = MaterialTheme.typography.titleLarge,
+)
+
 /** Android greys these settings out for apps that did not come from a store: 13 and up, or 15 for overlays. */
 private fun Missing.restrictedHint(): String {
     val since = if (this == Missing.OVERLAY) 35 else 33
@@ -154,14 +182,15 @@ private fun Missing.restrictedHint(): String {
 
 /** Shows what the app sees: your hand as a drawing, never the camera picture. */
 @Composable
-private fun Stage(watch: WatchState, hand: State<Hand?>, requirePalm: Boolean, modifier: Modifier) {
+private fun Stage(watch: WatchState, hand: State<Hand?>, settings: Settings, modifier: Modifier) {
     val active = watch.ready || watch.triggered != null
     val lineColor by animateColorAsState(if (active) Signal else Color.White, label = "hand")
     val (title, detail) = when {
         watch.error != null -> "Stopped" to watch.error
         !watch.running -> "Camera is off" to "Start to control your phone by hand"
         watch.triggered != null -> watch.triggered.title to watch.message.orEmpty()
-        watch.ready || !requirePalm -> "Ready" to "Hold a gesture or sweep a finger"
+        watch.ready || !settings.requirePalm ->
+            "Ready" to if (settings.pointer) "Point, sweep, or hold a gesture" else "Sweep or hold a gesture"
         else -> "Show an open palm" to "Hold it up to the front camera"
     }
     Column(
@@ -185,7 +214,7 @@ private fun Stage(watch: WatchState, hand: State<Hand?>, requirePalm: Boolean, m
                     }
                 }
             } else {
-                val prompt = if (requirePalm) Pose.OPEN_PALM else Pose.PINCH
+                val prompt = if (settings.requirePalm) Pose.OPEN_PALM else Pose.PINCH
                 PoseIcon(prompt, lerp(Ink, Color.White, if (watch.running) 0.5f else 0.25f), 160.dp)
             }
         }
@@ -264,7 +293,7 @@ private fun actionLabel(action: Action): String {
 }
 
 @Composable
-private fun PalmFirstRow(checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -273,10 +302,9 @@ private fun PalmFirstRow(checked: Boolean, onChange: (Boolean) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Open palm first", style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             Text(
-                "Show your palm before a gesture, so everyday hand movements are ignored. " +
-                    "When off, holding a gesture is enough.",
+                detail,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )

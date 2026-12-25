@@ -8,10 +8,10 @@ enum class Pose { OPEN_PALM, PINCH, PEACE, POINT, THUMBS_UP, FIST }
 
 /** Everything that can have an action. Names are storage keys, so do not rename them. */
 enum class Gesture(val title: String, val howTo: String, val pose: Pose, val isSweep: Boolean = false) {
-    SWEEP_RIGHT("Sweep right", "Point one finger and sweep it from left to right", Pose.POINT, true),
-    SWEEP_LEFT("Sweep left", "Point one finger and sweep it from right to left", Pose.POINT, true),
-    SWEEP_UP("Sweep up", "Point one finger and sweep it upwards", Pose.POINT, true),
-    SWEEP_DOWN("Sweep down", "Point one finger and sweep it downwards", Pose.POINT, true),
+    SWEEP_RIGHT("Sweep right", "Pause, then sweep your open hand from left to right", Pose.OPEN_PALM, true),
+    SWEEP_LEFT("Sweep left", "Pause, then sweep your open hand from right to left", Pose.OPEN_PALM, true),
+    SWEEP_UP("Sweep up", "Pause, then sweep your open hand upwards", Pose.OPEN_PALM, true),
+    SWEEP_DOWN("Sweep down", "Pause, then sweep your open hand downwards and keep it in view", Pose.OPEN_PALM, true),
     FIST("Fist", "Close your open hand, thumb tucked in", Pose.FIST),
     THUMBS_UP("Thumbs up", "Closed hand, thumb pointing up", Pose.THUMBS_UP),
     PEACE("Peace sign", "Index and middle fingers out, the rest folded", Pose.PEACE),
@@ -43,7 +43,10 @@ class Hand(val xy: FloatArray) {
     /** How far a fingertip is from the wrist compared with its knuckle: about 0.8 folded, 1.9 straight. */
     private fun reach(knuckle: Int) = dist(knuckle + 3, WRIST) / max(dist(knuckle, WRIST), 1e-6f)
 
-    /** The fingertip a sweep follows. */
+    /** How far a fingertip is from its own knuckle, in palms: about 0.5 folded, 1 straight. */
+    private fun length(knuckle: Int) = dist(knuckle + 3, knuckle) / palm
+
+    /** The fingertip the pointer follows. */
     val tipX get() = x(INDEX_TIP)
     val tipY get() = y(INDEX_TIP)
 
@@ -51,13 +54,28 @@ class Hand(val xy: FloatArray) {
     val centreX get() = x(MIDDLE)
     val centreY get() = y(MIDDLE)
 
+    /** Distance between the tips of thumb and index finger, in palms. */
+    val thumbGap get() = dist(THUMB_TIP, INDEX_TIP) / palm
+
     /**
      * Whether the index finger stands out from the others. Looser than [Pose.POINT], because a
-     * moving finger blurs and reads as shorter.
+     * moving finger blurs and reads as shorter. Aimed at the phone, the whole hand foreshortens and
+     * reach stops telling fingers apart, but the index finger still looks the longest.
      */
     val pointing: Boolean by lazy(LazyThreadSafetyMode.NONE) {
         val index = reach(INDEX)
-        palm >= MIN_PALM && index > 1.3f && index - maxOf(reach(MIDDLE), reach(RING), reach(LITTLE)) > 0.35f
+        palm >= MIN_PALM && (
+            index > 1.3f && index - maxOf(reach(MIDDLE), reach(RING), reach(LITTLE)) > 0.35f ||
+                length(INDEX) > 0.5f && length(INDEX) - maxOf(length(MIDDLE), length(RING), length(LITTLE)) > 0.15f
+            )
+    }
+
+    /** Whether thumb and index fingertip touch out in front, not folded together as in a fist. */
+    val thumbTouching get() = thumbGap < 0.22f && length(INDEX) > 0.55f
+
+    /** Whether all four fingers are out. Looser than [Pose.OPEN_PALM], and at any angle. */
+    val open: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+        palm >= MIN_PALM && minOf(reach(INDEX), reach(MIDDLE), reach(RING), reach(LITTLE)) > 1.35f
     }
 
     /**
@@ -69,7 +87,7 @@ class Hand(val xy: FloatArray) {
 
     private fun findPose(): Pose? {
         if (palm < MIN_PALM) return null
-        val pinchGap = dist(THUMB_TIP, INDEX_TIP) / palm
+        val pinchGap = thumbGap
         val index = reach(INDEX)
         val middle = reach(MIDDLE)
         val ring = reach(RING)

@@ -41,12 +41,15 @@ enum class Command(override val id: String, val label: String) : Action {
 data class Settings(
     val actions: Map<Gesture, Action>,
     val requirePalm: Boolean,
+    val pointer: Boolean = true,
+    /** Whether holding the pointer still taps. */
+    val tapByHolding: Boolean = false,
 ) {
     val enabled = actions.filterValues { it != Action.Nothing }.keys
 
     /** Opening an app is a destination. After anything else you probably have more to do. */
     val keepsReady = actions.filterValues { it is Command }.keys
-    val needsNavigation = actions.values.any { it is Command && it.isNavigation }
+    val needsNavigation = pointer || actions.values.any { it is Command && it.isNavigation }
 }
 
 /** One instance for the whole process, so the screen and the service always agree. */
@@ -56,6 +59,9 @@ class SettingsStore private constructor(private val prefs: SharedPreferences) {
 
     fun setAction(gesture: Gesture, action: Action) = save { putString(gesture.name, action.id) }
     fun setRequirePalm(value: Boolean) = save { putBoolean(REQUIRE_PALM, value) }
+
+    fun setPointer(value: Boolean) = save { putBoolean(POINTER, value) }
+    fun setTapByHolding(value: Boolean) = save { putBoolean(TAP_BY_HOLDING, value) }
 
     private fun save(change: SharedPreferences.Editor.() -> Unit) {
         prefs.edit(action = change)
@@ -67,11 +73,15 @@ class SettingsStore private constructor(private val prefs: SharedPreferences) {
             prefs.getString(gesture.name, null)?.let(Action::parse) ?: DEFAULTS[gesture] ?: Action.Nothing
         },
         requirePalm = prefs.getBoolean(REQUIRE_PALM, true),
+        pointer = prefs.getBoolean(POINTER, true),
+        tapByHolding = prefs.getBoolean(TAP_BY_HOLDING, false),
     )
 
     companion object {
         const val YOUTUBE = "com.google.android.youtube"
         private const val REQUIRE_PALM = "require_palm"
+        private const val POINTER = "pointer"
+        private const val TAP_BY_HOLDING = "tap_by_holding"
 
         private val DEFAULTS = mapOf(
             Gesture.SWEEP_RIGHT to Command.NEXT_PAGE,

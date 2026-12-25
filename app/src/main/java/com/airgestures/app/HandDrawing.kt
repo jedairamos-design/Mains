@@ -50,9 +50,9 @@ fun GestureIcon(gesture: Gesture, color: Color, size: Dp, modifier: Modifier = M
     Canvas(modifier.size(size)) {
         val side = this.size.minDimension
         val upright = gesture == Gesture.SWEEP_UP || gesture == Gesture.SWEEP_DOWN
-        val hand = side * 0.7f
-        // The pointing hand is narrow, so it sits to the left of an upright arrow, or under a flat one.
-        drawPose(gesture.pose, color, hand, if (upright) Offset(-side * 0.1f, side * 0.15f) else Offset(side * 0.15f, side * 0.3f))
+        // An open hand is wide, so it has to shrink further to leave room for an arrow beside it.
+        val hand = side * if (upright) 0.6f else 0.7f
+        drawPose(gesture.pose, color, hand, if (upright) Offset(0f, side * 0.2f) else Offset(side * 0.15f, side * 0.3f))
         val (from, to) = when (gesture) {
             Gesture.SWEEP_RIGHT -> Offset(0.1f, 0.12f) to Offset(0.9f, 0.12f)
             Gesture.SWEEP_LEFT -> Offset(0.9f, 0.12f) to Offset(0.1f, 0.12f)

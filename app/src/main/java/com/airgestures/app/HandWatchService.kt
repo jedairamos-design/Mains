@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.hardware.camera2.CaptureRequest
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -18,6 +19,9 @@ import android.util.Log
 import android.util.Size
 import android.view.OrientationEventListener
 import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -59,12 +63,14 @@ class HandWatchService : LifecycleService() {
     private val store by lazy { SettingsStore.get(this) }
     private val actions by lazy { ActionRunner(this) }
     private val pill by lazy { StatusPill(this) }
+    private val pointer = PointerOverlay()
     private val vibrator by lazy { getSystemService(Vibrator::class.java) }
 
     /** Owns the model, which is not thread-safe. */
     private lateinit var worker: ExecutorService
     private var landmarker: HandLandmarker? = null
     private var lastHandAt = 0L
+    private var pointerShown = false
 
     /** Until when the last triggered gesture stays on the app's own screen. */
     @Volatile private var messageUntil = 0L
@@ -148,7 +154,9 @@ class HandWatchService : LifecycleService() {
     private fun resumeCamera() {
         val camera = camera ?: return
         if (analysis != null || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
-        val useCase = ImageAnalysis.Builder()
+        val builder = ImageAnalysis.Builder()
+        keepExposuresShort(camera, builder)
+        val useCase = builder
             .setResolutionSelector(
                 ResolutionSelector.Builder().setResolutionStrategy(
                     ResolutionStrategy(
@@ -173,6 +181,23 @@ class HandWatchService : LifecycleService() {
         orientation.enable()
     }
 
+    /**
+     * In dim light cameras slow down to collect more of it, and a moving hand becomes a smear the
+     * model cannot read. A darker, noisier picture that keeps up works far better.
+     */
+    @Suppress("DEPRECATION") // The replacement cannot set capture options on a use case.
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun keepExposuresShort(camera: ProcessCameraProvider, builder: ImageAnalysis.Builder) {
+        val rates = try {
+            camera.getCameraInfo(CameraSelector.DEFAULT_FRONT_CAMERA).supportedFrameRateRanges
+        } catch (_: IllegalArgumentException) { // No front camera. Binding reports that.
+            return
+        }
+        val steadiest = rates.filter { it.upper in 24..30 }.maxWithOrNull(compareBy({ it.lower }, { it.upper })) ?: return
+        Camera2Interop.Extender(builder)
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, steadiest)
+    }
+
     private fun pauseCamera() {
         orientation.disable()
         analysis?.let {
@@ -182,6 +207,7 @@ class HandWatchService : LifecycleService() {
         analysis = null
         if (watching) worker.execute { engine.reset() }
         pill.hide()
+        pointer.remove()
         mutableHand.value = null
         mutableState.update { it.copy(ready = false) }
     }
@@ -223,6 +249,10 @@ class HandWatchService : LifecycleService() {
         engine.requirePalm = settings.requirePalm
         engine.enabled = settings.enabled
         engine.keepsReady = settings.keepsReady
+        // Without accessibility there is nothing to tap with, so leave the finger free to sweep.
+        engine.usePointer = settings.pointer && NavigationService.instance.value != null
+        engine.pointer.tapByHolding = settings.tapByHolding
+        engine.pointer.wide = resources.displayMetrics.run { widthPixels > heightPixels }
 
         val event = engine.onFrame(now, hand)
         val ready = engine.phase == GestureEngine.Phase.READY
@@ -236,6 +266,12 @@ class HandWatchService : LifecycleService() {
         }
         mutableHand.value = if (state.value.running) hand else null
 
+        val spot = engine.pointer.state
+        if (spot != null || pointerShown) {
+            pointerShown = spot != null
+            mainExecutor.execute { if (watching && analysis != null) pointer.show(spot) }
+        }
+
         when (event) {
             GestureEngine.Event.Ready -> {
                 Log.i(TAG, "Ready")
@@ -245,6 +281,12 @@ class HandWatchService : LifecycleService() {
             is GestureEngine.Event.Triggered -> {
                 buzz(60)
                 mainExecutor.execute { if (watching) trigger(event.gesture, settings) }
+            }
+            is GestureEngine.Event.Tapped -> {
+                buzz(20)
+                mainExecutor.execute {
+                    if (watching) Log.i(TAG, if (pointer.tap(event.x, event.y)) "Tapped" else "Could not tap")
+                }
             }
             null -> Unit
         }

@@ -49,7 +49,7 @@ class PoseTest {
         assertEquals(null, far.pose)
     }
 
-    @Test fun `only a pointed finger can sweep`() {
+    @Test fun `only a pointed finger moves the pointer`() {
         assertTrue(Photos.near("pointing_up").pointing)
         for (label in listOf("rock", "paper", "pinch", "fist", "thumbs_up")) {
             assertEquals(label, 0, hands.getValue(label).count { it.second.pointing })
