@@ -4,6 +4,13 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
 
+/** [reach] is how far the finger travels to cross the short side of the screen, in palms of about 10 cm. */
+enum class PointerSpeed(val title: String, val reach: Float) {
+    SLOW("Slow", 2f),
+    NORMAL("Normal", 1.2f),
+    FAST("Fast", 0.8f),
+}
+
 /**
  * Turns a pointed finger into a pointer on the screen.
  *
@@ -23,8 +30,14 @@ class Pointer {
     /** Whether holding still taps too. */
     var tapByHolding = false
 
+    var speed = PointerSpeed.NORMAL
+
     /** Whether the screen is wider than it is tall. */
     var wide = false
+
+    /** How far the finger travels to cross the screen each way, in palms. */
+    private val reachX get() = speed.reach * if (wide) LONG_SIDE else 1f
+    private val reachY get() = speed.reach * if (wide) 1f else LONG_SIDE
 
     var state: State? = null
         private set
@@ -130,8 +143,8 @@ class Pointer {
         }
         val dx = smoothX.next(now, tipX)
         val dy = smoothY.next(now, tipY)
-        x = (x + dx / (if (wide) LONG_SIDE else SHORT_SIDE)).coerceIn(0f, 1f)
-        y = (y + dy / (if (wide) SHORT_SIDE else LONG_SIDE)).coerceIn(0f, 1f)
+        x = (x + dx / reachX).coerceIn(0f, 1f)
+        y = (y + dy / reachY).coerceIn(0f, 1f)
     }
 
     /** A fingertip that was still, went down and came straight back. Returns where the pointer was. */
@@ -173,7 +186,7 @@ class Pointer {
     }
 
     private fun held(now: Long): Pair<Float, Float>? {
-        if (hypot((x - holdX) * SHORT_SIDE, (y - holdY) * LONG_SIDE) > HOLD_RADIUS) startHold(now)
+        if (hypot((x - holdX) * reachX, (y - holdY) * reachY) > HOLD_RADIUS) startHold(now)
         return if (tapByHolding && !holdUsed && now - holdSince >= HOLD_MS) holdX to holdY else null
     }
 
@@ -212,9 +225,8 @@ class Pointer {
     }
 
     companion object {
-        /** How far the finger travels to cross the screen, in palms. A palm is about 10 cm. */
-        const val SHORT_SIDE = 1.2f
-        const val LONG_SIDE = 1.8f
+        /** The long side takes this much more travel. Less than its true length, to spare the arm. */
+        const val LONG_SIDE = 1.5f
 
         const val DIP_DEPTH = 0.2f
         const val DIP_RETURN = 0.12f

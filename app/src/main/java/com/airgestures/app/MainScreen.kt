@@ -38,6 +38,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -99,6 +102,7 @@ fun MainScreen(
     onSetRequirePalm: (Boolean) -> Unit,
     onSetPointer: (Boolean) -> Unit,
     onSetTapByHolding: (Boolean) -> Unit,
+    onSetPointerSpeed: (PointerSpeed) -> Unit,
 ) {
     var editing by rememberSaveable { mutableStateOf<Gesture?>(null) }
 
@@ -128,6 +132,7 @@ fun MainScreen(
                     settings.pointer, onSetPointer,
                 )
                 if (settings.pointer) {
+                    SpeedRow(settings.pointerSpeed, onSetPointerSpeed)
                     SwitchRow(
                         "Hold still to tap",
                         "Keep the circle in one place for a second and it taps by itself.",
@@ -311,6 +316,34 @@ private fun SwitchRow(title: String, detail: String, checked: Boolean, onChange:
         }
         Spacer(Modifier.width(16.dp))
         Switch(checked, onCheckedChange = null)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SpeedRow(speed: PointerSpeed, onChange: (PointerSpeed) -> Unit) {
+    Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
+        Text("Pointer speed", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Slow is easier to aim with, but your finger has to move further.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(12.dp))
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            for (option in PointerSpeed.entries) {
+                SegmentedButton(
+                    selected = option == speed,
+                    onClick = { onChange(option) },
+                    shape = SegmentedButtonDefaults.itemShape(option.ordinal, PointerSpeed.entries.size),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = MaterialTheme.colorScheme.primary,
+                        activeContentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) { Text(option.title) }
+            }
+        }
     }
 }
 

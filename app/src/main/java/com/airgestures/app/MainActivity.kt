@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
                     onSetRequirePalm = store::setRequirePalm,
                     onSetPointer = store::setPointer,
                     onSetTapByHolding = store::setTapByHolding,
+                    onSetPointerSpeed = store::setPointerSpeed,
                 )
             }
         }

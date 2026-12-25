@@ -252,6 +252,7 @@ class HandWatchService : LifecycleService() {
         // Without accessibility there is nothing to tap with, so leave the finger free to sweep.
         engine.usePointer = settings.pointer && NavigationService.instance.value != null
         engine.pointer.tapByHolding = settings.tapByHolding
+        engine.pointer.speed = settings.pointerSpeed
         engine.pointer.wide = resources.displayMetrics.run { widthPixels > heightPixels }
 
         val event = engine.onFrame(now, hand)

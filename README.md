@@ -33,6 +33,7 @@ Pointing well:
 - The circle works like a mouse. It starts in the middle and moves as far as your finger moves, so about
   12 cm takes it from one side to the other. If you run out of room, fold your finger, move your hand
   back and point again: the circle waits where it was.
+- If you overshoot buttons, set **Pointer speed** to Slow: 20 cm across instead of 12. Fast takes 8.
 - To tap, keep the circle still for a moment, then dip your fingertip and bring it straight back. The tap
   lands where the circle was before the dip.
 - If tapping is hard, turn on **Hold still to tap**.

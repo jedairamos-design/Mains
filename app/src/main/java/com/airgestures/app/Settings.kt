@@ -44,6 +44,7 @@ data class Settings(
     val pointer: Boolean = true,
     /** Whether holding the pointer still taps. */
     val tapByHolding: Boolean = false,
+    val pointerSpeed: PointerSpeed = PointerSpeed.NORMAL,
 ) {
     val enabled = actions.filterValues { it != Action.Nothing }.keys
 
@@ -61,6 +62,7 @@ class SettingsStore private constructor(private val prefs: SharedPreferences) {
     fun setRequirePalm(value: Boolean) = save { putBoolean(REQUIRE_PALM, value) }
 
     fun setPointer(value: Boolean) = save { putBoolean(POINTER, value) }
+    fun setPointerSpeed(value: PointerSpeed) = save { putString(POINTER_SPEED, value.name) }
     fun setTapByHolding(value: Boolean) = save { putBoolean(TAP_BY_HOLDING, value) }
 
     private fun save(change: SharedPreferences.Editor.() -> Unit) {
@@ -75,6 +77,8 @@ class SettingsStore private constructor(private val prefs: SharedPreferences) {
         requirePalm = prefs.getBoolean(REQUIRE_PALM, true),
         pointer = prefs.getBoolean(POINTER, true),
         tapByHolding = prefs.getBoolean(TAP_BY_HOLDING, false),
+        pointerSpeed = prefs.getString(POINTER_SPEED, null).let { name -> PointerSpeed.entries.find { it.name == name } }
+            ?: PointerSpeed.NORMAL,
     )
 
     companion object {
@@ -82,6 +86,7 @@ class SettingsStore private constructor(private val prefs: SharedPreferences) {
         private const val REQUIRE_PALM = "require_palm"
         private const val POINTER = "pointer"
         private const val TAP_BY_HOLDING = "tap_by_holding"
+        private const val POINTER_SPEED = "pointer_speed"
 
         private val DEFAULTS = mapOf(
             Gesture.SWEEP_RIGHT to Command.NEXT_PAGE,

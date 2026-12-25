@@ -85,8 +85,45 @@ class PointerTest {
         assertEquals(0.5f, at.y, 0.03f)
         move(0f, 0f, 0.4f, 0.5f, 600)
         play(300) { finger.moved(-0.4f, 0.5f) }
-        assertEquals(0.5f + 0.4f / Pointer.SHORT_SIDE, at.x, 0.05f)
-        assertEquals(0.5f + 0.5f / Pointer.LONG_SIDE, at.y, 0.05f)
+        assertEquals(0.5f + 0.4f / PointerSpeed.NORMAL.reach, at.x, 0.05f)
+        assertEquals(0.5f + 0.5f / (PointerSpeed.NORMAL.reach * Pointer.LONG_SIDE), at.y, 0.05f)
+    }
+
+    @Test fun `slower speeds move it less for the same finger movement`() {
+        val moved = PointerSpeed.entries.map { speed ->
+            pointer.hide()
+            pointer.speed = speed
+            rest(200)
+            val from = at.x
+            move(0f, 0f, 0.3f, 0f, 500)
+            play(300) { finger.moved(-0.3f, 0f) }
+            val distance = at.x - from
+            assertEquals(speed.name, 0.3f / speed.reach, distance, 0.04f)
+            move(0.3f, 0f, 0f, 0f, 500)
+            distance
+        }
+        assertEquals("slow, normal, fast", moved.sorted(), moved)
+    }
+
+    @Test fun `recorded taps work and movements do not tap at every speed`() {
+        for (speed in PointerSpeed.entries) for ((kind, expected) in listOf("tap" to 2, "glide" to 0)) {
+            for (clip in Recordings.byKind.getValue(kind)) {
+                val pointer = Pointer().also { it.speed = speed }
+                val found = clip.frames.count { (time, hand) -> pointer.onFrame(10_000 + time, hand) }
+                assertEquals("$speed ${clip.name}", expected, found)
+            }
+        }
+    }
+
+    @Test fun `slow is steadier on screen`() {
+        fun wobble(speed: PointerSpeed): Float {
+            pointer.hide()
+            pointer.speed = speed
+            rest(1_000)
+            val spots = buildList { repeat(90) { rest(33); add(at.x) } }
+            return spots.max() - spots.min()
+        }
+        assertTrue(wobble(PointerSpeed.SLOW) < wobble(PointerSpeed.NORMAL))
     }
 
     @Test fun `every corner is within reach and it stops at the edge`() {
