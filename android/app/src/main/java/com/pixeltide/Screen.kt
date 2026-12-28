@@ -6,6 +6,7 @@ import android.opengl.EGLContext
 import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.opengl.GLES20.*
+import android.os.Build
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -29,6 +30,8 @@ class Screen {
         target = EGL14.eglCreateWindowSurface(display, config, to, intArrayOf(EGL14.EGL_NONE), 0)
         if (target == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, target, target, context)) { detach(); return }
         if (program == 0) prepare()
+        // Lets a 120 or 144 Hz screen drop to 60 while only the wallpaper moves.
+        if (Build.VERSION.SDK_INT >= 30 && to.isValid) to.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
     }
 
     fun detach() {

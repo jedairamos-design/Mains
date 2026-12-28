@@ -40,13 +40,24 @@ class Scene {
     private var slowX = 0f; private var slowY = 1f; private var lastTurn = 0f
     private var clock = 0f; private var awake = 10f
 
-    /* Rest: a phone lying still for a while stops costing anything. */
-    private var restX = 0f; private var restY = 0f; private var stillFor = 0f
-    val resting get() = stillFor > REST_AFTER && !waiting && glow < .01f
-    /** Only lapping, so frames can come less often. */
-    val calm get() = stillFor > 3f && !waiting && glow < .01f
+    /* Drawing costs battery, so it slows down, then stops, as soon as nothing needs it. */
+    private var quiet = 0f                       // seconds since the phone moved or anything changed
+    private var lively = 0f                      // seconds of full speed still owed to a big movement
+    private var feltX = 0f; private var feltY = 1f; private var restX = 0f; private var restY = 0f
+    /** Battery saver is on: half the frames, no idle lapping, quicker to rest. */
+    var frugal = false
 
-    private var rate = 180f; private var cost = 0f; private var sinceTuned = 0f
+    /** Nothing changes any more: the last picture can stay up, glow included, until [feel] or [alert] stirs it. */
+    val resting: Boolean get() {
+        val after = (if (frugal) 3f else REST_AFTER) + if (waiting) GLOW_SETTLES else 0f
+        return quiet > after && (liquid.speed < 5f || quiet > after + 8)
+    }
+    /** Seconds until the next frame is worth drawing. */
+    val interval get() = if (lively > 0f && !frugal) 1 / 60f else 1 / 30f
+
+    fun stir() { quiet = 0f }
+
+    private var rate = 120f; private var cost = 0f; private var sinceTuned = 0f
 
     val fade get() = smooth(0f, .5f, awake)
 
@@ -56,7 +67,7 @@ class Scene {
     }
 
     fun setLook(l: Look) {
-        val old = look; look = l; stillFor = 0f
+        val old = look; look = l; stir()
         if (width == 0 || l == old) return
         if (l.dots != old.dots) layout()
         if (l.level != old.level) pour()
@@ -72,20 +83,21 @@ class Scene {
         val short = min(width, height)
         val w = (SHORT * width / short.toFloat()).roundToInt().coerceAtMost(LONGEST)
         val h = (SHORT * height / short.toFloat()).roundToInt().coerceAtMost(LONGEST)
-        val effort = if (::liquid.isInitialized) liquid.effort else 32
+        val effort = if (::liquid.isInitialized) liquid.effort else 24
         liquid = Liquid(w, h, look.level / 100f).also { it.effort = effort }
         near = FloatArray(w * h); spare = FloatArray(w * h); haze = ByteArray(w * h)
     }
 
     /** The screen just came on: fade in from black. */
-    fun wake() { awake = 0f; waiting = false; glow = 0f; stillFor = 0f }
+    fun wake() { awake = 0f; waiting = false; glow = 0f; stir() }
 
     /** Colour of the app that is waiting, or null. */
     fun alert(colour: Int?) {
-        if (colour == null) { waiting = false; return }
+        if (colour == null) { if (waiting) stir(); waiting = false; return }
+        if (colour != target) stir()
         target = colour
         if (waiting) return
-        waiting = true; since = 0f; stillFor = 0f
+        waiting = true; since = 0f; stir(); lively = 2f
         if (glow < .05f) { tint[0] = Color.red(colour).toFloat(); tint[1] = Color.green(colour).toFloat(); tint[2] = Color.blue(colour).toFloat() }
         val g = hypot(slowX, slowY)
         if (g > .2f && ValueAnimator.areAnimatorsEnabled()) liquid.swell(slowX / g, slowY / g)
@@ -93,7 +105,13 @@ class Scene {
 
     /** Notices movement. Call every frame, also while resting. */
     fun feel(dt: Float, gx: Float, gy: Float, turn: Float) {
-        if (abs(gx - restX) + abs(gy - restY) > .05f || abs(turn) > .08f) { restX = gx; restY = gy; stillFor = 0f } else stillFor += dt
+        quiet += dt; lively -= dt
+        // Smoothed, so the tremor of a hand holding the phone still does not count.
+        val ease = 1 - exp(-dt / .15f)
+        feltX += (gx - feltX) * ease; feltY += (gy - feltY) * ease
+        val jolt = abs(gx - feltX) + abs(gy - feltY)
+        if (abs(feltX - restX) + abs(feltY - restY) > .06f || jolt > .15f || abs(turn) > .35f) { restX = feltX; restY = feltY; quiet = 0f }
+        if (jolt > .1f || abs(turn) > .8f || (width > 0 && liquid.speed > 14f)) lively = .4f
     }
 
     /** True if there is liquid under this point of the screen. */
@@ -111,20 +129,21 @@ class Scene {
         val g = hypot(gx, gy)
         val still = !ValueAnimator.areAnimatorsEnabled()
         // The lapping dies away before the liquid rests, so it never stops in mid-wave.
-        val lap = if (still) 0f else .012f * sin(clock * LAP_RATE) * min(1f, g) * (1 - smooth(REST_AFTER - 6, REST_AFTER - 2, stillFor))
+        val lap = if (still || frugal) 0f else .012f * sin(clock * LAP_RATE) * min(1f, g) * (1 - smooth(REST_AFTER - 4, REST_AFTER - 1, quiet))
         val ease = 1 - exp(-dt / .22f)
         slowX += (gx - slowX) * ease; slowY += (gy - slowY) * ease
         // Quick changes in tilt, and shakes, hit harder; the extra fades so it still ends level.
         val ax = gx + gy * lap + KICK * (gx - slowX)
         val ay = gy - gx * lap + KICK * (gy - slowY)
-        val steps = ceil(dt * rate - .1f).toInt().coerceIn(1, 6)
+        val steps = ceil(dt * (if (lively > 0f) rate else 90f) - .1f).toInt().coerceIn(1, 6)
         val spin = (turn - lastTurn).coerceIn(-9f, 9f) * 1.1f / steps
         lastTurn = turn
         val start = System.nanoTime()
         repeat(steps) { liquid.step(dt / steps, ax, ay, spin) }
         tune((System.nanoTime() - start) / 1e6f / (dt * 60))
 
-        val breath = if (still) .8f else .66f + .34f * cos((since - 1.6f) * 1.35f)
+        // A few slow breaths, then a steady glow, which costs nothing to keep up.
+        val breath = .66f + if (still) .14f else .34f * cos((since - 1.6f) * 1.35f) * (1 - smooth(GLOW_SETTLES, GLOW_SETTLES + 4, since))
         val want = if (waiting) smooth(.25f, 1.6f, since) * breath else 0f
         glow += (want - glow) * (1 - exp(-dt * 5))
         val mix = 1 - exp(-dt * 4)
@@ -139,7 +158,7 @@ class Scene {
         cost += (ms - cost) * .05f
         if (cost < 9f || sinceTuned < 1.5f) return
         sinceTuned = 0f
-        if (rate > 120f) rate = 120f else if (liquid.effort > 16) liquid.effort -= 8
+        if (rate > 90f) rate = 90f else if (liquid.effort > 12) liquid.effort -= 6
     }
 
     private fun shade(dt: Float) {
@@ -199,10 +218,11 @@ class Scene {
     private fun smooth(a: Float, b: Float, v: Float): Float { val t = ((v - a) / (b - a)).coerceIn(0f, 1f); return t * t * (3 - 2 * t) }
 
     companion object {
-        private const val SHORT = 40
-        private const val LONGEST = 110
+        private const val SHORT = 32
+        private const val LONGEST = 90
         private const val KICK = 1.3f
-        const val REST_AFTER = 30f
+        const val REST_AFTER = 6f
+        private const val GLOW_SETTLES = 7f
         private const val LAP_RATE = 4.6f
         private const val LAP = (2 * Math.PI / LAP_RATE * 1000).toFloat()
     }

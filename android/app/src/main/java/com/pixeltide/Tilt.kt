@@ -15,16 +15,31 @@ class Tilt(context: Context, private val handler: Handler? = null, private val r
     var gy = 1f; private set
     var turn = 0f; private set
 
+    /** Called for each reading while only watching, with the seconds between readings. */
+    var onWatch: (Float) -> Unit = {}
+    private var watching = false
+
+    /** Full detail, for a moving liquid. */
     fun start() {
-        for (type in intArrayOf(Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GYROSCOPE))
-            sensors.getDefaultSensor(type)?.let { sensors.registerListener(this, it, 10_000, handler) }
+        stop()
+        for (type in intArrayOf(Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GYROSCOPE)) listen(type, 20_000)
     }
 
-    fun stop() { sensors.unregisterListener(this); turn = 0f }
+    /** Just enough to notice the phone being moved. The gyro, the thirstier of the two, is off. */
+    fun watch() { stop(); watching = true; listen(Sensor.TYPE_ACCELEROMETER, WATCH_MS * 1000) }
+
+    fun stop() { sensors.unregisterListener(this); turn = 0f; watching = false }
+
+    private fun listen(type: Int, micros: Int) {
+        sensors.getDefaultSensor(type)?.let { sensors.registerListener(this, it, micros, handler) }
+    }
 
     override fun onSensorChanged(e: SensorEvent) {
         if (e.sensor.type == Sensor.TYPE_GYROSCOPE) turn = -e.values[2]
-        else feel(e.values[0], e.values[1], rotation())
+        else {
+            feel(e.values[0], e.values[1], rotation())
+            if (watching) onWatch(WATCH_MS / 1000f)
+        }
     }
 
     /** The accelerometer reads the push that holds the phone up, so gravity is its opposite. */
@@ -41,4 +56,6 @@ class Tilt(context: Context, private val handler: Handler? = null, private val r
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private companion object { const val WATCH_MS = 100 }
 }

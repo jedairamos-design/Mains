@@ -57,11 +57,40 @@ class AndroidTest {
         assertTrue(s.liquid.w > s.liquid.h)
     }
 
-    @Test fun restsWhenLeftAloneAndWakesOnMovement() {
-        val s = Scene(); s.resize(1080, 2400); s.feel(1f, 0f, 1f, 0f)
-        repeat(40) { s.feel(1f, .01f, 1f, 0f) }; assertTrue(s.resting)
-        s.feel(.016f, .2f, .98f, 0f); assertFalse(s.resting)
-        repeat(40) { s.feel(1f, .2f, .98f, 0f) }; s.alert(Color.RED); assertFalse(s.resting)
+    /** Plays seconds the way Player does; returns frames drawn. */
+    private fun Scene.live(seconds: Float, waiting: Int? = null, gx: (Float) -> Float = { 0f }): Int {
+        var t = 0f; var frames = 0
+        while (t < seconds) {
+            alert(waiting)
+            if (resting) { t += .1f; feel(.1f, gx(t), .95f, 0f); continue }
+            val dt = interval; t += dt; feel(dt, gx(t), .95f, 0f)
+            if (!resting) { advance(dt, gx(t), .95f, 0f); frames++ }
+        }
+        return frames
+    }
+
+    @Test fun stopsDrawingWhenNothingMoves() {
+        val s = Scene(); s.resize(1080, 2400); s.wake(); s.live(20f)
+        assertTrue(s.resting); assertEquals(0, s.live(30f))
+        assertTrue("wakes on a tilt", s.live(3f) { .2f } > 60)
+        s.live(20f) { .2f }; assertTrue(s.resting)
+    }
+
+    @Test fun steadyHandCountsAsStill() {
+        val r = java.util.Random(1); val s = Scene(); s.resize(1080, 2400); s.wake()
+        s.live(25f) { r.nextGaussian().toFloat() * .02f }
+        assertTrue(s.resting); assertEquals(0, s.live(20f) { r.nextGaussian().toFloat() * .02f })
+    }
+
+    @Test fun glowStaysUpWithoutDrawing() {
+        val s = Scene(); s.resize(1080, 2400); s.wake(); s.live(30f, Color.GREEN)
+        assertTrue(s.resting); assertTrue("glow ${s.glow}", s.glow > .5f); assertEquals(0, s.live(20f, Color.GREEN))
+        s.alert(null); assertFalse(s.resting); s.live(20f); assertTrue(s.glow < .01f); assertTrue(s.resting)
+    }
+
+    @Test fun waitingTellsWatchers() {
+        var n = 0; val w = { n++; Unit }; Waiting.watch(w)
+        Waiting.post("k", 1, 1); Waiting.remove("k"); Waiting.markSeen(0); Waiting.unwatch(w); Waiting.clear(); assertEquals(3, n)
     }
 
     private fun assertEquals(want: Int, got: Int, by: Int) = assertTrue("$got, wanted about $want", kotlin.math.abs(want - got) <= by)

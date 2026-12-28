@@ -9,9 +9,13 @@ import kotlin.math.sqrt
 /**
  * FLIP liquid on a hidden grid, coarser than the visible dots, which only sample it.
  * Units: 1 = one grid cell, y points down. level: the share of the grid that is full.
+ * Speeds and forces scale with the grid, so a coarser one moves the same on screen.
  * Pure Kotlin, so it runs in plain JVM tests. A port of prototype/full.html.
  */
 class Liquid(val w: Int, val h: Int, level: Float) {
+    private val scale = min(w, h) / 40f
+    private val g = G * scale
+    private val fastest = MAX * scale
     private val nx = w + 2
     private val ny = h + 2
     private val n = nx * ny
@@ -29,14 +33,14 @@ class Liquid(val w: Int, val h: Int, level: Float) {
     private var rest = 0f
 
     /** Pressure rounds per step. Fewer is cheaper and a little squashier. */
-    var effort = 32
+    var effort = 24
 
     val count: Int
     val px: FloatArray; val py: FloatArray
     private val vx: FloatArray; private val vy: FloatArray
     private val next: IntArray
 
-    /** Mean particle speed, in dots per second. */
+    /** Mean particle speed, in 40ths of the short side per second. */
     var speed = 0f; private set
 
     init {
@@ -56,7 +60,7 @@ class Liquid(val w: Int, val h: Int, level: Float) {
     /** How full a cell is, 1 = at rest density. Columns and rows from 0. */
     fun fill(col: Int, row: Int) = rho[(col + 1) * ny + row + 1] / rest
 
-    fun speedAt(col: Int, row: Int): Float { val k = (col + 1) * ny + row + 1; return hypot(u[k], v[k]) }
+    fun speedAt(col: Int, row: Int): Float { val k = (col + 1) * ny + row + 1; return hypot(u[k], v[k]) / scale }
 
     /** gx, gy: gravity in g, in screen axes. spin: change in turn rate (rad/s, clockwise). */
     fun step(dt: Float, gx: Float, gy: Float, spin: Float) {
@@ -64,8 +68,8 @@ class Liquid(val w: Int, val h: Int, level: Float) {
         val damp = exp(-dt * (.45f + 1.6f * (1 - min(1f, hypot(gx, gy)))))
         var total = 0f
         for (p in 0 until count) {
-            vx[p] = ((vx[p] + gx * G * dt + spin * (py[p] - cy)) * damp).coerceIn(-MAX, MAX)
-            vy[p] = ((vy[p] + gy * G * dt - spin * (px[p] - cx)) * damp).coerceIn(-MAX, MAX)
+            vx[p] = ((vx[p] + gx * g * dt + spin * (py[p] - cy)) * damp).coerceIn(-fastest, fastest)
+            vy[p] = ((vy[p] + gy * g * dt - spin * (px[p] - cx)) * damp).coerceIn(-fastest, fastest)
             px[p] += vx[p] * dt; py[p] += vy[p] * dt
         }
         walls(); spread()
@@ -81,7 +85,7 @@ class Liquid(val w: Int, val h: Int, level: Float) {
         density(); pressure()
         toParticles(0f, .5f, ny, u, pu, vx); toParticles(.5f, 0f, 1, v, pv, vy)
         for (p in 0 until count) total += hypot(vx[p], vy[p])
-        speed = total / count
+        speed = total / count / scale
     }
 
     /** One soft bulge rising against gravity (unit vector gx, gy). */
@@ -89,7 +93,7 @@ class Liquid(val w: Int, val h: Int, level: Float) {
         val cx = nx / 2f; val cy = ny / 2f
         for (p in 0 until count) {
             val across = (px[p] - cx) * gy - (py[p] - cy) * gx
-            val push = 55f * exp(-across * across / 40f)
+            val push = 55f * scale * exp(-across * across / (40f * scale * scale))
             vx[p] -= gx * push; vy[p] -= gy * push
         }
     }
