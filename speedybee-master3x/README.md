@@ -11,7 +11,7 @@ official CAD, so shapes are approximations. Not for machining or printing.
 1. Get this folder onto the PC (keep `parts/` and `unreal/` side by side).
 2. Open any UE 5 project. Enable *Python Editor Script Plugin* (Edit > Plugins) and restart.
 3. Tools > Execute Python Script > `unreal/build_scene.py`.
-4. Open `/Game/Master3X/Explode` in Sequencer and press play. Pilot `cam_hero` or `cam_top` for stills.
+4. Open `/Game/Master3X/Explode` in Sequencer and press play. Pilot `cam_hero`, `cam_front` or `cam_top` for stills.
 
 If the picture is too dark or bright, change Exposure Compensation on the `exposure` volume.
 
