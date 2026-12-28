@@ -1,0 +1,227 @@
+[
+ {
+  "name": "bottom_plate",
+  "label": "Bottom plate (2 mm)",
+  "explode_mm": [
+   0,
+   0,
+   -34
+  ]
+ },
+ {
+  "name": "middle_plate",
+  "label": "Middle plate (2 mm)",
+  "explode_mm": [
+   0,
+   0,
+   -6
+  ]
+ },
+ {
+  "name": "top_plate",
+  "label": "Top plate, 2 mm carbon",
+  "explode_mm": [
+   0,
+   0,
+   50
+  ]
+ },
+ {
+  "name": "arm_rl",
+  "label": "",
+  "explode_mm": [
+   -46,
+   -40,
+   -20
+  ]
+ },
+ {
+  "name": "motor_rl",
+  "label": "",
+  "explode_mm": [
+   -46,
+   -40,
+   12
+  ]
+ },
+ {
+  "name": "prop_rl",
+  "label": "",
+  "explode_mm": [
+   -50,
+   -44,
+   68
+  ]
+ },
+ {
+  "name": "arm_fl",
+  "label": "",
+  "explode_mm": [
+   -46,
+   40,
+   -20
+  ]
+ },
+ {
+  "name": "motor_fl",
+  "label": "",
+  "explode_mm": [
+   -46,
+   40,
+   12
+  ]
+ },
+ {
+  "name": "prop_fl",
+  "label": "",
+  "explode_mm": [
+   -50,
+   44,
+   68
+  ]
+ },
+ {
+  "name": "arm_rr",
+  "label": "",
+  "explode_mm": [
+   46,
+   -40,
+   -20
+  ]
+ },
+ {
+  "name": "motor_rr",
+  "label": "1507 motor",
+  "explode_mm": [
+   46,
+   -40,
+   12
+  ]
+ },
+ {
+  "name": "prop_rr",
+  "label": "3.5 in prop",
+  "explode_mm": [
+   50,
+   -44,
+   68
+  ]
+ },
+ {
+  "name": "arm_fr",
+  "label": "Arm, 4 mm carbon",
+  "explode_mm": [
+   46,
+   40,
+   -20
+  ]
+ },
+ {
+  "name": "motor_fr",
+  "label": "",
+  "explode_mm": [
+   46,
+   40,
+   12
+  ]
+ },
+ {
+  "name": "prop_fr",
+  "label": "",
+  "explode_mm": [
+   50,
+   44,
+   68
+  ]
+ },
+ {
+  "name": "standoffs",
+  "label": "M2 standoffs",
+  "explode_mm": [
+   0,
+   0,
+   27
+  ]
+ },
+ {
+  "name": "side_plate_l",
+  "label": "",
+  "explode_mm": [
+   -46,
+   -4,
+   20
+  ]
+ },
+ {
+  "name": "side_plate_r",
+  "label": "Yellow side plate",
+  "explode_mm": [
+   46,
+   -4,
+   20
+  ]
+ },
+ {
+  "name": "flight_controller",
+  "label": "AIO flight controller",
+  "explode_mm": [
+   0,
+   0,
+   12
+  ]
+ },
+ {
+  "name": "o4_transmitter",
+  "label": "O4 Pro transmission module",
+  "explode_mm": [
+   0,
+   30,
+   56
+  ]
+ },
+ {
+  "name": "o4_camera",
+  "label": "DJI O4 Pro camera",
+  "explode_mm": [
+   0,
+   76,
+   36
+  ]
+ },
+ {
+  "name": "o4_head",
+  "label": "Aluminium O4 Pro head",
+  "explode_mm": [
+   0,
+   62,
+   -8
+  ]
+ },
+ {
+  "name": "antenna_l",
+  "label": "O4 antenna",
+  "explode_mm": [
+   -66,
+   -6,
+   66
+  ]
+ },
+ {
+  "name": "antenna_r",
+  "label": "",
+  "explode_mm": [
+   66,
+   -6,
+   66
+  ]
+ },
+ {
+  "name": "rear_module",
+  "label": "Rear GPS mount",
+  "explode_mm": [
+   0,
+   -62,
+   14
+  ]
+ }
+]

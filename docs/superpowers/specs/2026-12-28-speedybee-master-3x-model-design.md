@@ -33,3 +33,9 @@ Battery, wiring, screws and other small hardware. Machining or printing accuracy
 
 ## Left to the builder
 Unreal version and renderer settings, how meshes are generated (script or modeling tool), camera angles.
+
+## Update, 2026-12-28
+The owner asked for the build in the cloud session, so it was modelled and rendered with Blender (approach 1),
+with an Unreal import script for the PC (Unreal is on the Z: drive; script untested). The owner's product photos
+set the look: yellow printed parts, two O4 antennas, lettered motors, hex cut-outs, white studio. The model and
+scripts are in `speedybee-master3x/`.
